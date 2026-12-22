@@ -19,6 +19,7 @@ import {
 } from '../geometry/floor';
 import { add, angleDeg, centroid, sub, type Vec } from '../geometry/vec';
 import { type PressHandler, usePanZoom, useStoredFlag } from '../composables/usePanZoom';
+import { tapRadius } from '../composables/useShortcuts';
 import { useDragKeys } from '../composables/useDragKeys';
 import { type Seg, pointClearances, snapPoint } from '../geometry/snap';
 import SnapOverlay from './SnapOverlay.vue';
@@ -121,6 +122,9 @@ const floorBoards = computed(() =>
         : b,
     ),
 );
+/** Fingers need more room than what is drawn: half a tap target in mm, 0 with a mouse. */
+const finger = tapRadius();
+const tapR = computed(() => finger * pz.view.value.s);
 /** Symbols stay readable when zoomed out. */
 const symbolR = computed(() => Math.max(80, 7 * pz.view.value.s));
 
@@ -517,7 +521,12 @@ const pz = usePanZoom(svg, {
 });
 
 /** The parts of the canvas under the mode bar, the buttons on the right and the bar at the bottom. */
-const inset = computed(() => ({ top: 52, right: 52, bottom: plumbing.value ? 166 : wiring.value ? 124 : 76, left: 4 }));
+const inset = computed(() => {
+  // On a phone the modes are below the canvas (styles.css, max-width: 560px).
+  const top = pz.size.value.w <= 560 ? 8 : 52;
+  const bottom = plumbing.value ? 166 : wiring.value ? 124 : 76;
+  return finger ? { top, right: 60, bottom: bottom + (plumbing.value ? 24 : 12), left: 4 } : { top, right: 52, bottom, left: 4 };
+});
 
 function fit() {
   const b = boundsOf(props.rooms.map(roomGeometry));
@@ -626,6 +635,7 @@ defineExpose({
         :show-finishes="view.finishes"
         :headroom="headroom"
         :pin-radius="pinRadius"
+        :tap-r="tapR"
       />
       <GhostFloor v-for="g in ghosts ?? []" :key="g.key" :rooms="g.rooms" :color="g.color" :label="g.label" />
       <ElectricalLayer
@@ -639,6 +649,7 @@ defineExpose({
         :labels="wiring"
         :focus-circuit="wiring ? focusCircuit : null"
         :linking="wiring ? linking : null"
+        :tap-r="placing ? 0 : tapR"
         :accent="accent"
       />
       <UtilityLayer
@@ -649,6 +660,7 @@ defineExpose({
         :active="plumbing ? utility : null"
         :selected="plumbing ? utilSel : null"
         :editable="plumbing"
+        :tap-r="utilTool ? 0 : tapR"
         :draft="drawing && draft.length ? { path: draft, color: draftColor, hover: draftHover } : null"
       />
       <MeasureLayer

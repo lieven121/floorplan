@@ -8,6 +8,7 @@ import type { RestAdapter } from '../storage/rest';
 import { uploadToAccount } from '../storage/upload';
 import { allFileIds, deleteUnusedFiles, fileIdsOf } from '../storage/versions';
 import { auth, login, logout } from '../auth/session';
+import { askText } from '../composables/useAsk';
 import { countDrafts, listDrafts } from '../storage/drafts';
 
 const props = defineProps<{ local: StorageAdapter; rest: RestAdapter }>();
@@ -80,9 +81,9 @@ async function openDemo() {
 }
 
 async function create() {
-  const name = prompt('Name of the plan', 'My house');
-  if (!name?.trim()) return;
-  const p = newProject(name.trim());
+  const name = await askText({ title: 'New plan', label: 'Name', value: 'My house', ok: 'Create' });
+  if (!name) return;
+  const p = newProject(name);
   try {
     await target.value.put(p);
     emit('open', p.id, loggedIn.value);

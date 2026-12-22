@@ -16,3 +16,6 @@ export function useKeydown(handler: (e: KeyboardEvent) => void) {
 
 /** A mouse/trackpad is the main pointer (a PC rather than a phone). */
 export const hasFinePointer = () => typeof matchMedia !== 'undefined' && matchMedia('(pointer: fine)').matches;
+
+/** Half the size of a comfortable tap target on this device, in pixels (0 with a mouse: what you see is what you click). */
+export const tapRadius = () => (typeof matchMedia !== 'undefined' && matchMedia('(pointer: coarse)').matches ? 22 : 0);

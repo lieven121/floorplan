@@ -6,6 +6,8 @@ export type AppMode = 'view' | 'layout' | 'furniture' | 'electrical' | 'utilitie
 export interface ModeInfo {
   id: AppMode;
   label: string;
+  /** Under the icon on a phone. */
+  short?: string;
   icon: string;
   /** Accent on the (always white) plan. The UI uses the matching CSS token `--mode-<id>`. */
   plan: string;
@@ -14,7 +16,7 @@ export interface ModeInfo {
 }
 
 export const MODES: ModeInfo[] = [
-  { id: 'view', label: 'View & notes', icon: '👁', plan: '#2563eb', editor: 'notes' },
+  { id: 'view', label: 'View & notes', short: 'View', icon: '👁', plan: '#2563eb', editor: 'notes' },
   { id: 'layout', label: 'Layout', icon: '📐', plan: '#0f766e', editor: 'layout' },
   { id: 'furniture', label: 'Furniture', icon: '🛋', plan: '#7c3aed', editor: 'furniture' },
   { id: 'electrical', label: 'Electrical', icon: '⚡', plan: '#c2410c', editor: 'installations' },

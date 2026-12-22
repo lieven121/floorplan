@@ -9,6 +9,8 @@ const props = withDefaults(
     runs: UtilRun[];
     /** Symbol size in mm. */
     r?: number;
+    /** Half a finger-sized tap target in mm; 0 with a mouse. */
+    tapR?: number;
     /** The utility being worked on: only it can be tapped, the others are faded. */
     active?: UtilityId | null;
     selected?: UtilSel | null;
@@ -16,7 +18,7 @@ const props = withDefaults(
     /** A pipe being drawn. */
     draft?: { path: { x: number; y: number }[]; color: string; hover?: { x: number; y: number } | null } | null;
   }>(),
-  { r: 110, active: null, selected: null, editable: false, draft: null },
+  { r: 110, tapR: 0, active: null, selected: null, editable: false, draft: null },
 );
 
 const str = (path: { x: number; y: number }[]) => path.map((p) => `${p.x},${p.y}`).join(' ');
@@ -40,9 +42,24 @@ const draftEnd = computed(() => props.draft?.path.at(-1));
 </script>
 
 <template>
-  <g class="util-layer" font-family="Helvetica, Arial, sans-serif">
+  <!-- symbols you can not edit here let a tap through to the room below -->
+  <g :pointer-events="editable ? undefined : 'none'" class="util-layer" font-family="Helvetica, Arial, sans-serif">
+    <!-- room for a finger, below all symbols so it never covers another one -->
+    <template v-if="tapR">
+      <circle
+        v-for="s in symbols.filter((x) => x.tap)"
+        :key="'h' + s.p.id"
+        :data-upoint="s.p.id"
+        :cx="s.p.x_mm"
+        :cy="s.p.y_mm"
+        :r="tapR"
+        fill="#000"
+        fill-opacity="0"
+        class="tap"
+      />
+    </template>
     <g v-for="l in lines" :key="l.run.id" :opacity="l.faded ? 0.3 : 1" :class="{ tap: l.tap }" :data-run="l.tap ? l.run.id : undefined">
-      <polyline v-if="l.tap" :points="l.d" fill="none" stroke="#000" stroke-opacity="0" :stroke-width="r * 1.6" stroke-linejoin="round" />
+      <polyline v-if="l.tap" :points="l.d" fill="none" stroke="#000" stroke-opacity="0" :stroke-width="Math.max(r * 1.6, tapR)" stroke-linejoin="round" />
       <polyline
         v-if="l.on"
         :points="l.d"
@@ -66,7 +83,7 @@ const draftEnd = computed(() => props.draft?.path.at(-1));
       />
       <template v-if="l.on && editable">
         <g v-for="(c, i) in l.run.path" :key="i" class="tap" :data-rv="i">
-          <circle :cx="c.x" :cy="c.y" :r="r * 1.3" fill="#000" fill-opacity="0" />
+          <circle :cx="c.x" :cy="c.y" :r="Math.max(r * 1.3, tapR * 0.75)" fill="#000" fill-opacity="0" />
           <circle :cx="c.x" :cy="c.y" :r="r * 0.42" fill="#fff" :stroke="l.k.color" :stroke-width="r * 0.2" />
         </g>
       </template>

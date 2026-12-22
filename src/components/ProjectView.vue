@@ -22,12 +22,14 @@ import { alignDelta, boundsOf, rotateRoomAbout, roomGeometry, snapRoom } from '.
 import { centroid, normDeg, type Vec } from '../geometry/vec';
 import { HEADROOM_MM } from '../geometry/ceiling';
 import { formatInput, parseLength } from '../units';
+import { askNumber, askText } from '../composables/useAsk';
 import { ctrlOrCmd, hasFinePointer, isTyping, useKeydown } from '../composables/useShortcuts';
 import ExportDialog from './ExportDialog.vue';
 import FloorCanvas from './FloorCanvas.vue';
 import RoomEditor from './RoomEditor.vue';
 import ShortcutsHelp from './ShortcutsHelp.vue';
 import FloatingDock from './FloatingDock.vue';
+import NumField from './NumField.vue';
 import ModeBar from './ModeBar.vue';
 import NotePopup from './NotePopup.vue';
 import ShareDialog from './ShareDialog.vue';
@@ -696,12 +698,18 @@ function turnSelected(deg: number) {
   Object.assign(room, rotateRoomAbout(room, deg, pivot));
 }
 
-function typeAngle() {
+async function typeAngle() {
   const room = selectedRoom.value;
   if (!room || room.locked) return;
-  const v = prompt('Turn the room to (degrees, clockwise)', String(Math.round(room.rotation_deg * 10) / 10));
-  const deg = v === null ? NaN : parseFloat(v.replace(',', '.'));
-  if (Number.isFinite(deg)) turnSelected(normDeg(deg) - room.rotation_deg);
+  const deg = await askNumber({
+    title: `Turn ${room.name}`,
+    label: 'Angle (degrees, clockwise)',
+    value: Math.round(room.rotation_deg * 10) / 10,
+    kind: 'deg',
+    negative: true,
+    ok: 'Turn',
+  });
+  if (deg !== null) turnSelected(normDeg(deg) - room.rotation_deg);
 }
 
 function startAlign() {
@@ -982,29 +990,29 @@ const badges = computed(() => {
 
 // ---- project & floors ---------------------------------------------------------
 
-function renameProject() {
+async function renameProject() {
   if (readonly.value) return;
   const p = project.value;
-  const name = p && prompt('Plan name', p.name);
-  if (p && name?.trim()) p.name = name.trim();
+  const name = p && (await askText({ title: 'Rename the plan', label: 'Plan name', value: p.name, ok: 'Rename' }));
+  if (p && name) p.name = name;
 }
 
-function addFloor() {
+async function addFloor() {
   const p = project.value;
   if (!p) return;
-  const name = prompt('Name of the new floor', `Floor ${p.floors.length}`);
-  if (!name?.trim()) return;
-  const f = newFloor(name.trim(), Math.max(...p.floors.map((x) => x.level), -1) + 1);
+  const name = await askText({ title: 'New floor', label: 'Name', value: `Floor ${p.floors.length}`, ok: 'Add floor' });
+  if (!name) return;
+  const f = newFloor(name, Math.max(...p.floors.map((x) => x.level), -1) + 1);
   p.floors.push(f);
   floorId.value = f.id;
   selectedId.value = null;
   fitToken.value++;
 }
 
-function renameFloor() {
+async function renameFloor() {
   const f = floor.value;
-  const name = f && prompt('Floor name', f.name);
-  if (f && name?.trim()) f.name = name.trim();
+  const name = f && (await askText({ title: 'Rename the floor', label: 'Floor name', value: f.name, ok: 'Rename' }));
+  if (f && name) f.name = name;
 }
 
 function deleteFloor() {
@@ -1056,7 +1064,7 @@ function setHeight(e: Event) {
           {{ project.name }} · {{ saveText }}
         </small>
       </button>
-      <span v-if="!readonly" class="desktop-only">
+      <span v-if="!readonly" class="topbar-undo">
         <button class="btn ghost" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" :disabled="!canUndo" @click="undo">↶</button>
         <button class="btn ghost" aria-label="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)" :disabled="!canRedo" @click="redo">↷</button>
       </span>
@@ -1193,14 +1201,15 @@ function setHeight(e: Event) {
             <span class="field-label">Label</span>
             <input v-model="selectedPoint.label" placeholder="optional" />
           </label>
-          <label class="field">
-            <span class="field-label">Height (cm)</span>
-            <input
-              type="number"
-              :value="selectedPoint.height_mm !== undefined ? selectedPoint.height_mm / 10 : ''"
-              @change="selectedPoint.height_mm = Number(($event.target as HTMLInputElement).value) * 10 || undefined"
-            />
-          </label>
+          <NumField
+            :key="selectedPoint.id"
+            :model-value="selectedPoint.height_mm"
+            kind="cm"
+            label="Height (cm)"
+            clearable
+            @update:model-value="(v: number) => (selectedPoint!.height_mm = v || undefined)"
+            @clear="selectedPoint!.height_mm = undefined"
+          />
         </div>
         <div v-if="linkInfo" class="link-row" :class="{ on: linking === selectedPoint.id }">
           <span class="link-text">
@@ -1226,7 +1235,7 @@ function setHeight(e: Event) {
             aria-label="New points go on circuit"
             @change="activeCircuit = ($event.target as HTMLSelectElement).value || null"
           >
-            <option value="">No circuit (link later)</option>
+            <option value="">No circuit</option>
             <option v-for="c in circuits" :key="c.id" :value="c.id">{{ c.code }} {{ c.name }}</option>
           </select>
           <button class="btn" title="Fuse boxes and circuits" @click="showBoards = true">Fuse box</button>
@@ -1257,7 +1266,7 @@ function setHeight(e: Event) {
         <button v-else class="btn primary pill-edit" title="Edit (Enter)" @click="editRoom(selectedRoom)">✎ {{ selectedRoom.name }}</button>
         <template v-if="mode === 'layout'">
           <template v-if="!selectedRoom.locked">
-            <button class="btn" :disabled="floor.rooms.length < 2" aria-label="Line up with another room" title="Line up with a wall of another room (A)" @click="startAlign">⦦</button>
+            <button v-if="floor.rooms.length > 1" class="btn" aria-label="Line up with another room" title="Line up with a wall of another room (A)" @click="startAlign">⦦</button>
             <button class="btn angle" title="Type an exact angle (T)" @click="typeAngle">
               {{ (Math.round(selectedRoom.rotation_deg * 10) / 10).toFixed(1) }}°
             </button>
@@ -1284,14 +1293,10 @@ function setHeight(e: Event) {
         v-model:open="showDock"
         :floors="project.floors"
         :floor-id="floorId"
-        :can-undo="canUndo"
-        :can-redo="canRedo"
         :can-add="!readonly"
         :readonly="readonly"
         @add-room="addRoom"
         @fit="fitToken++"
-        @undo="undo"
-        @redo="redo"
         @floor="selectFloor"
         @add-floor="addFloor"
       />

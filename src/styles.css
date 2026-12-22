@@ -630,8 +630,7 @@ kbd {
   background: var(--surface);
 }
 .diag-row.active,
-.opening-row.active,
-.furniture-row.active,
+.item.active,
 .wall-row.active {
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   border-radius: 8px;
@@ -661,36 +660,15 @@ input.guessed {
 }
 
 .wall-row,
-.diag-row,
-.opening-row {
+.diag-row {
   display: grid;
   gap: 6px;
   align-items: end;
   padding: 8px 0;
   border-top: 1px dashed var(--border);
-}
-.wall-row {
-  grid-template-columns: 44px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.9fr) 44px;
-}
-.wall-row.heights {
-  grid-template-columns: 40px minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1fr) 40px;
 }
 .diag-row {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr) 44px;
-}
-.opening-row,
-.furniture-row {
-  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
-}
-.furniture-row {
-  display: grid;
-  gap: 6px;
-  align-items: end;
-  padding: 8px 0;
-  border-top: 1px dashed var(--border);
-}
-.furniture-row .name {
-  grid-column: 1 / -1;
 }
 .coming {
   text-align: left;
@@ -764,11 +742,6 @@ input.guessed {
   max-height: 85%;
   object-fit: contain;
 }
-.opening-row.bad {
-  background: var(--warn-bg);
-  border-radius: 8px;
-  padding: 8px;
-}
 .wall-tag {
   font-weight: 700;
   align-self: center;
@@ -818,13 +791,8 @@ input.guessed {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.desktop-only {
-  display: none;
-}
-@media (min-width: 700px) and (pointer: fine) {
-  .desktop-only {
-    display: inline-flex;
-  }
+.topbar-undo {
+  display: inline-flex;
 }
 
 /* ---- mode bar (floating over the floor view) ---- */
@@ -879,14 +847,8 @@ input.guessed {
 .mode-seg.on.m-utilities {
   background: #0369a1;
 }
-/* On a phone only the chosen mode shows its name. */
-@media (max-width: 560px) {
-  .mode-seg:not(.on) .mode-label {
-    display: none;
-  }
-  .mode-seg {
-    padding: 0 9px;
-  }
+.mode-short {
+  display: none;
 }
 .mode-badge {
   position: absolute;
@@ -938,13 +900,6 @@ input.guessed {
   background: var(--surface);
   border: 1px solid var(--border);
   box-shadow: 0 6px 20px rgb(0 0 0 / 0.22);
-}
-.dock-row {
-  display: flex;
-  gap: 6px;
-}
-.dock-row .btn {
-  flex: 1;
 }
 .dock-floor {
   display: flex;
@@ -1262,24 +1217,15 @@ input.guessed {
 
 /* ---- tighter rows ---- */
 .wall-row,
-.diag-row,
-.opening-row,
-.furniture-row {
+.diag-row {
   gap: 5px;
   padding: 6px 0;
 }
 .wall-row {
-  grid-template-columns: 38px minmax(0, 1.4fr) minmax(0, 1fr) minmax(0, 0.9fr) 36px;
-}
-.wall-row.heights {
-  grid-template-columns: 34px minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1fr) 34px;
+  grid-template-columns: 46px minmax(0, 1.2fr) minmax(0, 1fr);
 }
 .diag-row {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr) 36px;
-}
-.opening-row,
-.furniture-row {
-  grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
 }
 .pin-head {
   grid-template-columns: 30px 1fr 36px;
@@ -1444,7 +1390,7 @@ input.guessed {
 }
 .board-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 64px auto 36px;
+  grid-template-columns: minmax(0, 1fr) 64px auto var(--control-h);
   gap: 6px;
   align-items: end;
   margin-bottom: 6px;
@@ -1904,7 +1850,7 @@ button.din-free:focus-visible {
 .wall-row .wall-extra {
   grid-column: 2 / -1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
   gap: 5px;
 }
 
@@ -2125,14 +2071,14 @@ table.qty.small {
 }
 
 /* ---- furniture and doors: group actions, colour, list order ---- */
-.furniture-row .row-extra {
+.item .row-extra {
   grid-column: 1 / -1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
 }
-.furniture-row .row-extra small {
+.item .row-extra small {
   flex: 1 1 100%;
   color: var(--muted);
 }
@@ -2156,4 +2102,338 @@ table.qty.small {
 }
 .order-buttons .btn {
   flex: 1;
+}
+
+/* ---- room editor: one line per item, open when selected ---- */
+.wall-row,
+.diag-row,
+.item {
+  scroll-margin: 8px;
+}
+.wall-row button.wall-tag {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  align-self: stretch;
+}
+.wall-row .wall-info,
+.wall-row .residual {
+  grid-column: 2 / -1;
+}
+.wall-info {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+.item {
+  border-top: 1px dashed var(--border);
+}
+.item.bad .item-title {
+  color: var(--warn-text);
+}
+.item > .residual {
+  display: block;
+  padding: 0 6px 6px;
+}
+.item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 40px;
+  padding: 4px 6px;
+  border: 0;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.item-title {
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item-head small {
+  flex: 1;
+  min-width: 0;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.item-color {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  border: 1px solid var(--border);
+}
+.item-arrow {
+  color: var(--muted);
+}
+.item-body {
+  padding: 0 6px 8px;
+}
+.item-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 6px;
+  align-items: end;
+}
+.item-fields .name,
+.item-fields .wide {
+  grid-column: 1 / -1;
+}
+.more-btn {
+  min-height: var(--control-h);
+  padding: 0 8px 0 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-weight: 600;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+.item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.item-actions > .danger {
+  margin-left: auto;
+}
+.add-where {
+  align-self: center;
+  color: var(--muted);
+}
+.help-btn {
+  flex: none;
+  align-self: center;
+  margin-left: auto;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--surface);
+  color: var(--muted);
+  font-weight: 700;
+  cursor: pointer;
+}
+.help-btn[aria-expanded='true'] {
+  background: var(--accent);
+  color: var(--accent-text);
+}
+.undo-toast {
+  position: absolute;
+  left: 50%;
+  bottom: max(16px, env(safe-area-inset-bottom));
+  transform: translateX(-50%);
+  z-index: 15;
+  width: max-content;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100% - 24px);
+  padding: 6px 6px 6px 14px;
+  border-radius: 12px;
+  background: #27272a;
+  color: #fff;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 0.3);
+}
+.undo-toast .btn {
+  background: #fff;
+  color: #18181b;
+  font-weight: 600;
+}
+
+/* ---- one question with one field ---- */
+/* At the top: a phone's keyboard comes up from below. */
+.ask-backdrop {
+  z-index: 50;
+  align-items: flex-start;
+  padding: max(10vh, env(safe-area-inset-top)) 12px 0;
+}
+.ask-dialog {
+  max-width: 420px;
+  border-radius: 16px;
+  padding-bottom: 8px;
+}
+
+/* ---- the bar above the phone's keyboard (KeyBar.vue) ---- */
+.key-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  transform: translateY(-100%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 52px;
+  padding: 4px 8px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -2px 8px rgb(0 0 0 / 0.12);
+}
+/* Forms end above the keyboard and the bar. */
+.keybar-open :is(.sheet, .backdrop:not(.ask-backdrop), .app-screen) {
+  padding-bottom: calc(var(--kb, 0px) + 52px);
+}
+/* Little height is left while typing: a small drawing, and no buttons on it. */
+.kb-open .editor-main .preview-canvas {
+  height: 110px;
+  min-height: 0;
+}
+.kb-open :is(.editor-main .zoom-controls, .preview-hint, .canvas-hint) {
+  display: none;
+}
+
+/* ---- phone: the modes are tabs at the bottom, below the drawing ---- */
+@media (max-width: 560px) {
+  .canvas-wrap {
+    --tabs: calc(56px + env(safe-area-inset-bottom));
+    margin-bottom: var(--tabs);
+  }
+  .mode-bar {
+    top: auto;
+    left: 0;
+    right: 0;
+    bottom: calc(-1 * var(--tabs));
+    height: var(--tabs);
+    max-width: none;
+    padding: 3px 3px env(safe-area-inset-bottom);
+    border: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    background: var(--surface);
+    box-shadow: none;
+  }
+  .mode-seg {
+    flex: 1 1 0;
+    min-width: 0;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    padding: 0;
+    border-radius: 10px;
+    color: var(--text);
+    font-size: 1.05rem;
+    line-height: 1.2;
+  }
+  .mode-label {
+    display: none;
+  }
+  .mode-short {
+    display: block;
+    font-size: 0.7rem;
+  }
+  /* The tabs already keep clear of the edge of the screen. */
+  .dock,
+  .room-pill,
+  .measure-bar,
+  .elec-bar,
+  .elec-panel {
+    bottom: 10px;
+  }
+  .mode-badge {
+    top: 8px;
+  }
+  /* The room's name gets a line of its own when the buttons leave no room for it. */
+  .room-pill {
+    flex-wrap: wrap;
+  }
+  .room-pill .pill-edit {
+    flex: 1 1 auto;
+    min-width: 130px;
+  }
+  .app-screen[data-mode='layout'] .pill-edit {
+    flex-basis: 100%;
+  }
+  /* The fields of a point or pipe get the full width; ✚ is back when you close them. */
+  .elec-panel {
+    right: 8px;
+  }
+  .canvas-wrap:has(.elec-panel) .dock {
+    display: none;
+  }
+  .elec-row > .btn:not(.sym) {
+    padding: 0 8px;
+  }
+  .kb-open .canvas-wrap {
+    margin-bottom: 0;
+  }
+  .kb-open .mode-bar {
+    display: none;
+  }
+  .cancel-word {
+    display: none;
+  }
+  .cancel-btn::before {
+    content: '✕';
+  }
+}
+
+/* ---- fingers: bigger targets, further apart ---- */
+@media (pointer: coarse) {
+  :root {
+    --control-h: 44px;
+  }
+  /* Below 16px an iPhone zooms in on every field you tap. */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  .btn.small,
+  .plan-strip .btn.small {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .zbtn {
+    width: 44px;
+    height: 44px;
+  }
+  .view-menu {
+    right: 62px;
+  }
+  .mode-seg,
+  .item-head,
+  .menu-item,
+  .check,
+  .small-check,
+  .mod-select {
+    min-height: 44px;
+  }
+  .help-btn {
+    width: 44px;
+    height: 44px;
+  }
+  .topbar.slim .title-block {
+    min-height: 44px;
+    justify-content: center;
+  }
+  .editor-body .card > summary {
+    align-items: center;
+    min-height: 48px;
+    padding: 4px 0;
+  }
+  .wall-row,
+  .diag-row,
+  .item-fields,
+  .item-actions,
+  .wall-row .wall-extra {
+    gap: 8px;
+  }
+  .diag-row {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.4fr) 44px;
+  }
+  .pin-head {
+    grid-template-columns: 30px 1fr 44px;
+  }
+  .attachment {
+    grid-template-columns: 60px 1fr 44px;
+  }
 }

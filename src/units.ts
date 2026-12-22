@@ -27,3 +27,32 @@ export function parseLength(text: string, unit: LengthUnit): number {
   const n = parseNumber(text);
   return Number.isFinite(n) ? Math.round(n * UNIT_FACTOR[unit] * 10) / 10 : NaN;
 }
+
+/** What a number field holds: a length in one of the units, degrees, or a plain number. */
+export type FieldKind = LengthUnit | 'deg' | 'num';
+
+export type FieldState =
+  /** Nothing typed: not the same as 0. */
+  | { state: 'empty' }
+  /** The start of a number ("-", "."): wait for the rest. */
+  | { state: 'partial' }
+  | { state: 'invalid' }
+  | { state: 'ok'; value: number };
+
+/** Reads a number field while it is being typed in. `min` and `max` are in stored units (mm for lengths). */
+export function parseField(
+  text: string,
+  kind: FieldKind,
+  { negative = false, min = -Infinity, max = Infinity }: { negative?: boolean; min?: number; max?: number } = {},
+): FieldState {
+  const t = text.trim();
+  if (t === '') return { state: 'empty' };
+  if (t.startsWith('-') && !negative) return { state: 'invalid' };
+  if (/^-?[.,]?$/.test(t)) return { state: 'partial' };
+  const value = kind === 'deg' || kind === 'num' ? parseNumber(t) : parseLength(t, kind);
+  if (!Number.isFinite(value) || value < min || value > max) return { state: 'invalid' };
+  return { state: 'ok', value };
+}
+
+/** The ± key: "0.2" ↔ "-0.2". */
+export const flipSign = (text: string) => (text.trim().startsWith('-') ? text.trim().slice(1) : `-${text.trim()}`);

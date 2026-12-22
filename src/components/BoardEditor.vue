@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppIcon from './AppIcon.vue';
+import NumField from './NumField.vue';
 /**
  * Fuse boxes: DIN rails with their devices, what feeds what, and the circuit
  * behind each breaker. Changes go straight into the project (undo works).
@@ -371,14 +372,16 @@ function jumpTo(i: { deviceId?: string }) {
               <option value="3Nx400">3N×400 V</option>
             </select>
           </label>
-          <label class="field">
-            <span class="field-label">Main fuse (A)</span>
-            <input v-model.number="e.supply.mainRating_A" type="number" min="10" step="1" />
-          </label>
-          <label class="field">
-            <span class="field-label">Earth resistance (Ω)</span>
-            <input v-model.number="e.supply.earth_ohm" type="number" min="0" step="1" placeholder="measured" />
-          </label>
+          <NumField v-model="e.supply.mainRating_A" kind="num" label="Main fuse (A)" :min="10" />
+          <NumField
+            v-model="e.supply.earth_ohm"
+            kind="num"
+            label="Earth resistance (Ω)"
+            placeholder="measured"
+            show-zero
+            clearable
+            @clear="e.supply.earth_ohm = undefined"
+          />
         </div>
         <div v-for="sc in SUPPLY_CABLES" :key="sc.key" class="supply-cable">
           <label class="field">
@@ -516,10 +519,7 @@ function jumpTo(i: { deviceId?: string }) {
               <span class="field-label">Label</span>
               <input v-model="sel.device.label" />
             </label>
-            <label class="field">
-              <span class="field-label">Modules</span>
-              <input v-model.number="sel.device.modules" type="number" min="1" max="12" />
-            </label>
+            <NumField :key="sel.device.id" v-model="sel.device.modules" kind="num" label="Modules" :min="1" :max="12" />
             <label class="field">
               <span class="field-label">Poles</span>
               <select v-model.number="sel.device.poles">

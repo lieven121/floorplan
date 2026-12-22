@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import AppIcon from './AppIcon.vue';
+import NumField from './NumField.vue';
 /**
  * The bar at the bottom of Utilities mode: choose the utility, then a symbol
  * to place or a pipe to draw. With something selected it shows its details
@@ -112,10 +113,16 @@ function setUtility(e: Event) {
           <option v-for="k in utilityInfo(run.utility).runs" :key="k.id" :value="k.id">{{ k.label }}</option>
         </select>
       </label>
-      <label class="field">
-        <span class="field-label">Diameter (mm)</span>
-        <input v-model.number="run.size_mm" type="number" min="1" step="1" :disabled="readonly" />
-      </label>
+      <NumField
+        :key="run.id"
+        v-model="run.size_mm"
+        kind="mm"
+        label="Diameter (mm)"
+        :min="1"
+        clearable
+        :disabled="readonly"
+        @clear="run.size_mm = undefined"
+      />
       <label class="field">
         <span class="field-label">Label</span>
         <input v-model="run.label" placeholder="optional" :disabled="readonly" />

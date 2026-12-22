@@ -38,6 +38,8 @@ const props = withDefaults(
     pinsEditable?: boolean;
     /** Note dot radius in mm (the floor view passes a size that stays readable when zoomed out). */
     pinRadius?: number;
+    /** Half a finger-sized tap target (mm): small things get invisible room around them. */
+    tapR?: number;
     highlight?: Highlight;
     /** Short text under a room's area, e.g. "📝 2 files". */
     badges?: Record<string, string>;
@@ -65,6 +67,7 @@ const props = withDefaults(
     showPins: true,
     pinsEditable: false,
     pinRadius: 160,
+    tapR: 0,
     highlight: () => ({}),
     badges: () => ({}),
     accent: PLAN.accent,
@@ -369,6 +372,14 @@ interface OpeningItem {
   floor: string;
 }
 
+/** At least 30 cm into the room and 20 cm out of it, and wide enough for a finger. */
+function hitArea(o: { a: Vec; b: Vec; ao: Vec; bo: Vec; n: Vec; d: Vec; s0: number; s1: number }): string {
+  const side = scale(o.d, Math.max(0, props.tapR - (o.s1 - o.s0) / 2));
+  const into = scale(o.n, -Math.max(300, props.tapR));
+  const out = scale(o.n, Math.max(200, props.tapR / 2));
+  return pts([sub(add(o.a, into), side), add(add(o.b, into), side), add(add(o.bo, out), side), sub(add(o.ao, out), side)]);
+}
+
 const openingItems = computed<OpeningItem[]>(() =>
   props.openings.flatMap((op) => {
     const g = geoms.value.find((x) => x.room.id === op.roomId);
@@ -380,12 +391,7 @@ const openingItems = computed<OpeningItem[]>(() =>
       type: op.type,
       fits: o.fits,
       gap: pts([o.a, o.b, o.bo, o.ao]),
-      hit: pts([
-        add(o.a, scale(o.n, -300)),
-        add(o.b, scale(o.n, -300)),
-        add(o.bo, scale(o.n, 200)),
-        add(o.ao, scale(o.n, 200)),
-      ]),
+      hit: hitArea(o),
       jambs: [
         [o.a, o.ao],
         [o.b, o.bo],
@@ -782,6 +788,19 @@ const activeOpening = computed(() => openingItems.value.find((o) => o.id === hl.
         stroke-width="450"
         class="tap"
       />
+      <template v-if="tapR">
+        <circle
+          v-for="c in corners"
+          :key="'h' + c.key"
+          :data-corner="c.k"
+          :cx="c.x"
+          :cy="c.y"
+          :r="Math.max(130, tapR * 0.75)"
+          fill="#000"
+          fill-opacity="0"
+          class="tap"
+        />
+      </template>
     </template>
 
     <!-- doors and windows -->
@@ -1021,7 +1040,21 @@ const activeOpening = computed(() => openingItems.value.find((o) => o.id === hl.
       </g>
     </g>
 
-    <!-- note dots -->
+    <!-- note dots: first the room for a finger around each, so it never covers another dot -->
+    <template v-if="tapR && (pinsEditable || interactive) && !editable">
+      <circle
+        v-for="p in pinItems"
+        :key="'h' + p.id"
+        :data-room="p.roomId"
+        :data-pin="p.id"
+        :cx="p.x"
+        :cy="p.y"
+        :r="Math.max(pinRadius, tapR)"
+        fill="#000"
+        fill-opacity="0"
+        class="tap"
+      />
+    </template>
     <g
       v-for="p in pinItems"
       :key="p.id"

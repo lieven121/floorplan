@@ -50,13 +50,17 @@ import { matchingWalls, openingGeometry, roomGeometry, wallLength } from '../geo
 import { centroid, normDeg } from '../geometry/vec';
 import type { StorageAdapter } from '../storage/types';
 import { deleteUnusedFiles } from '../storage/versions';
-import { ctrlOrCmd, isTyping, useKeydown } from '../composables/useShortcuts';
+import { ctrlOrCmd, hasFinePointer, isTyping, useKeydown } from '../composables/useShortcuts';
+import { askNumber } from '../composables/useAsk';
+import type { FieldsEnd } from '../composables/useNumberKeys';
 import { useEditHistory } from '../composables/useEditHistory';
-import { formatLength, parseLength } from '../units';
+import { formatInput, formatLength } from '../units';
 import { canRemoveCorner, removeCorner, splitWall } from '../model/walls';
 import AttachmentsPanel from './AttachmentsPanel.vue';
 import AppIcon from './AppIcon.vue';
 import NumField from './NumField.vue';
+import ItemRow from './ItemRow.vue';
+import OrderButtons from './OrderButtons.vue';
 import RoomPreview from './RoomPreview.vue';
 import ShortcutsHelp from './ShortcutsHelp.vue';
 import type { EditorMode, Selection, WallType, WallTypePatch } from './editorTypes';
@@ -130,7 +134,7 @@ const sizeLabel: Record<PlanSize, string> = { hidden: '▾ Show plan', small: '�
 // ---- collapsible cards (layout) ---------------------------------------------------
 type Card = 'room' | 'walls' | 'diagonals' | 'openings' | 'stairs' | 'fixed';
 const open = reactive<Record<Card, boolean>>({
-  room: props.isNew,
+  room: false,
   walls: true,
   diagonals: props.room.diagonals.length > 0,
   openings: props.openings.length > 0,
@@ -138,6 +142,12 @@ const open = reactive<Record<Card, boolean>>({
   fixed: (props.room.fixed?.length ?? 0) > 0,
 });
 const onToggle = (c: Card, e: Event) => (open[c] = (e.target as HTMLDetailsElement).open);
+/** The explanation that is open; one at a time. */
+const help = ref<Card | null>(null);
+function toggleHelp(c: Card) {
+  help.value = help.value === c ? null : c;
+  if (help.value) open[c] = true;
+}
 const sel = ref<Selection | null>(props.initialPin ? { kind: 'pin', id: props.initialPin } : null);
 const placing = ref(false);
 const showHelp = ref(false);
@@ -208,6 +218,15 @@ const isActive = (kind: Selection['kind'], key: number | string) => {
 };
 const wallRowActive = (i: number) => isActive('wall', i) || isActive('corner', (i + 1) % n.value);
 
+/** The kinds of things that are listed one per line and open when selected. */
+type ItemKind = 'opening' | 'stair' | 'fixed' | 'furniture';
+/** More is open: remembered per kind, so you can go through all the frames in one go. */
+const more = reactive<Record<ItemKind, boolean>>({ opening: false, stair: false, fixed: false, furniture: false });
+
+function toggleItem(kind: ItemKind, id: string) {
+  sel.value = isActive(kind, id) ? null : { kind, id };
+}
+
 function fieldFor(s: Selection): string {
   switch (s.kind) {
     case 'wall':
@@ -216,28 +235,53 @@ function fieldFor(s: Selection): string {
       return `[data-angle="${(s.index - 1 + n.value) % n.value}"]`;
     case 'diagonal':
       return `[data-diag="${s.index}"]`;
-    case 'opening':
-      return `[data-op="${s.id}"]`;
-    case 'furniture':
-      return `[data-furn="${s.id}"]`;
     case 'pin':
       return `[data-pin-title="${s.id}"]`;
-    case 'stair':
-      return `[data-stair-name="${s.id}"]`;
-    case 'fixed':
-      return `[data-fixed-name="${s.id}"]`;
+    default:
+      return `[data-item="${s.id}"]`;
   }
 }
 
-/** From the drawing. A tap focuses the field (opening the keyboard); a furniture drag only scrolls to it. */
+/** Whatever gets selected comes into view, unless you are already typing in it. */
+watch(sel, async (s) => {
+  if (!s) return;
+  await nextTick(); // its card or its fields may have just opened
+  const el = document.querySelector<HTMLElement>(fieldFor(s));
+  const row = el?.closest<HTMLElement>('.wall-row, .diag-row, .pin-row, .item');
+  const typing = document.activeElement?.matches('input, select, textarea') && row?.contains(document.activeElement);
+  if (row && !typing) row.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+});
+
+/** From the drawing. A click also puts the cursor in the field; a tap doesn't, as that opens the keyboard. */
 async function onPreviewSelect(s: Selection | null, tapped: boolean) {
   sel.value = s;
-  if (!s) return;
-  await nextTick(); // its card may have just opened
-  const el = document.querySelector<HTMLElement>(fieldFor(s));
-  if (!el) return;
-  el.scrollIntoView({ block: 'center', behavior: 'smooth' });
-  if (tapped && s.kind !== 'furniture' && s.kind !== 'stair' && s.kind !== 'fixed') el.focus({ preventScroll: true });
+  if (!s || !tapped || !hasFinePointer() || s.kind === 'furniture' || s.kind === 'stair' || s.kind === 'fixed') return;
+  await nextTick();
+  const field = s.kind === 'opening' ? `[data-op="${s.id}"]` : fieldFor(s);
+  document.querySelector<HTMLElement>(field)?.focus({ preventScroll: true });
+}
+
+const sizeText = (a: number, b: number) => `${formatInput(a, props.unit) || 0} × ${formatInput(b, props.unit) || 0} ${props.unit}`;
+
+// ---- removing, with a way back ------------------------------------------------------
+
+/** "Removed the door · Undo", until something else changes or 6 seconds pass. */
+const removed = ref<{ text: string; state: string } | null>(null);
+let removedTimer = 0;
+const stateNow = () => JSON.stringify([draft, ops.value, patches.value]);
+
+function removing(text: string, change: () => void) {
+  edits.snapshot(); // what you typed just before is a step of its own
+  change();
+  edits.snapshot();
+  removed.value = { text, state: stateNow() };
+  clearTimeout(removedTimer);
+  removedTimer = window.setTimeout(() => (removed.value = null), 6000);
+}
+
+function undoRemove() {
+  removed.value = null;
+  edits.undo();
 }
 
 // ---- room levels ----------------------------------------------------------------
@@ -373,7 +417,8 @@ function moveStair(id: string, x: number, y: number) {
 }
 
 function removeStair(id: string) {
-  draft.stairs = (draft.stairs ?? []).filter((s) => s.id !== id);
+  const s = draft.stairs?.find((x) => x.id === id);
+  removing(`Removed ${s?.name || 'the stairs'}`, () => (draft.stairs = (draft.stairs ?? []).filter((x) => x.id !== id)));
   if (isActive('stair', id)) sel.value = null;
 }
 
@@ -395,8 +440,11 @@ function moveFixed(id: string, x: number, y: number) {
   f.y_mm = Math.round(y);
 }
 
+const fixedName = (kind: FixedKind) => FIXED_KINDS.find((k) => k.kind === kind)?.name ?? kind;
+
 function removeFixed(id: string) {
-  draft.fixed = (draft.fixed ?? []).filter((f) => f.id !== id);
+  const f = draft.fixed?.find((x) => x.id === id);
+  removing(`Removed ${f?.name || 'it'}`, () => (draft.fixed = (draft.fixed ?? []).filter((x) => x.id !== id)));
   if (isActive('fixed', id)) sel.value = null;
 }
 
@@ -461,32 +509,53 @@ function addWall() {
 
 function removeWall(i: number) {
   if (draft.walls.length <= 3) return;
-  draft.walls.splice(i, 1);
-  const count = draft.walls.length;
-  draft.diagonals = draft.diagonals.filter((d) => d.from < count && d.to < count);
-  ops.value = ops.value
-    .filter((o) => o.wallIndex !== i)
-    .map((o) => (o.wallIndex > i ? { ...o, wallIndex: o.wallIndex - 1 } : o));
+  const gone = ops.value.filter((o) => o.wallIndex === i).length;
+  const extra = gone ? ` and ${gone === 1 ? 'the door or window' : `${gone} doors and windows`} in it` : '';
+  removing(`Removed W${i + 1}${extra}`, () => {
+    draft.walls.splice(i, 1);
+    const count = draft.walls.length;
+    draft.diagonals = draft.diagonals.filter((d) => d.from < count && d.to < count);
+    ops.value = ops.value
+      .filter((o) => o.wallIndex !== i)
+      .map((o) => (o.wallIndex > i ? { ...o, wallIndex: o.wallIndex - 1 } : o));
+  });
   sel.value = null;
 }
 
+/** What a wall that isn't selected shows of its other fields. */
+function wallInfo(w: Wall): string {
+  return [
+    `${formatInput(w.thickness_mm, 'cm') || 0} cm thick`,
+    (perWallHeights.value || sloped.value) && `${formatLength(w.height_mm ?? draft.height_mm ?? 0, props.unit)} ${props.unit} high`,
+    w.slope_deg && `slope ${w.slope_deg}°`,
+    w.kind === 'exterior' && 'exterior',
+    w.loadBearing && 'load-bearing',
+    w.status === 'new' && 'new',
+    w.status === 'demolish' && 'to demolish',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 /** Splits wall i with a straight corner, so each part can get its own type. */
-function splitAt(i: number) {
+async function splitAt(i: number) {
   const w = draft.walls[i];
   if (!w || !(w.length_mm > 0)) return;
-  const text = prompt(
-    `Split W${i + 1} (${formatLength(w.length_mm, props.unit)} ${props.unit}): distance from C${i + 1} to the new corner, in ${props.unit}`,
-    formatLength(w.length_mm / 2, props.unit),
-  );
-  if (text === null) return;
-  const at = parseLength(text, props.unit);
+  const at = await askNumber({
+    title: `Split W${i + 1}`,
+    label: `Distance from C${i + 1} to the new corner (${props.unit})`,
+    hint: `W${i + 1} is ${formatLength(w.length_mm, props.unit)} ${props.unit} long.`,
+    value: w.length_mm / 2,
+    kind: props.unit,
+    min: 1,
+    max: w.length_mm - 1,
+    ok: 'Split',
+  });
+  if (at === null) return;
   // A focused length field keeps showing what was typed: let it show the new length.
   (document.activeElement as HTMLElement | null)?.blur();
-  const next = Number.isFinite(at) ? splitWall(draft, ops.value, i, at) : null;
-  if (!next) {
-    alert(`That is not inside W${i + 1}: give a distance between 0 and ${formatLength(w.length_mm, props.unit)} ${props.unit}.`);
-    return;
-  }
+  const next = splitWall(draft, ops.value, i, at);
+  if (!next) return;
   ops.value = next;
   sel.value = { kind: 'wall', index: i + 1 };
 }
@@ -506,14 +575,25 @@ function copyOpposite() {
   draft.walls[3].length_mm = draft.walls[1].length_mm;
 }
 
-async function nextLength(i: number) {
-  const find = (k: number) => document.querySelector<HTMLInputElement>(`[data-len="${k}"]`);
-  if (!find(i + 1)) {
-    addWall();
+/** Next after the last wall: on to the doors and windows. */
+async function wallsEnd(e: CustomEvent<FieldsEnd>) {
+  if (e.detail.dir !== 1 || e.detail.seq !== 'length') return;
+  open.openings = true;
+  if (ops.value.length) {
+    e.preventDefault();
+    await focusOpening(0);
+  } else {
     await nextTick();
+    document.querySelector('[data-card="openings"]')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
-  find(i + 1)?.focus();
 }
+
+/** The thickness of the selected wall, or of the first. */
+const thicknessForAll = computed(() => {
+  const s = sel.value;
+  const i = s?.kind === 'wall' ? s.index : s?.kind === 'corner' ? (s.index - 1 + n.value) % n.value : 0;
+  return draft.walls[i]?.thickness_mm ?? props.defaultThickness;
+});
 
 function setAllThickness(mm: number) {
   for (const w of draft.walls) w.thickness_mm = mm;
@@ -528,11 +608,48 @@ async function addDiagonal() {
   document.querySelector<HTMLElement>(`[data-diag="${draft.diagonals.length - 1}"]`)?.focus();
 }
 
+function removeDiagonal(i: number) {
+  removing('Removed the diagonal', () => draft.diagonals.splice(i, 1));
+  sel.value = null;
+}
+
 // ---- openings ---------------------------------------------------------------
 
+/** New doors go on the wall that was selected last. */
+const newOpeningWall = ref(0);
+watch(sel, (s) => {
+  if (s?.kind === 'wall') newOpeningWall.value = s.index;
+  else if (s?.kind === 'opening') newOpeningWall.value = ops.value.find((o) => o.id === s.id)?.wallIndex ?? 0;
+});
+watch(n, (count) => (newOpeningWall.value = Math.min(newOpeningWall.value, count - 1)));
+
+const fromCorner = (o: Opening) => `C${o.from === 'end' ? ((o.wallIndex + 1) % n.value) + 1 : o.wallIndex + 1}`;
+const openingTitle = (o: Opening) => `${o.type[0].toUpperCase()}${o.type.slice(1)} on W${o.wallIndex + 1}`;
+const openingDetail = (o: Opening) => `${sizeText(o.width_mm, o.height_mm)}, ${formatInput(o.offset_mm, props.unit) || 0} from ${fromCorner(o)}`;
+
+function removeOpening(id: string) {
+  const o = ops.value.find((x) => x.id === id);
+  removing(`Removed the ${o?.type ?? 'opening'}`, () => (ops.value = ops.value.filter((x) => x.id !== id)));
+  if (isActive('opening', id)) sel.value = null;
+}
+
+async function focusOpening(i: number) {
+  const o = ops.value[i];
+  sel.value = { kind: 'opening', id: o.id };
+  await nextTick();
+  document.querySelector<HTMLElement>(`[data-op="${o.id}"]`)?.focus();
+}
+
+/** Next in the last field of a door: the next door. */
+function nextOpening(e: CustomEvent<FieldsEnd>, i: number) {
+  const k = i + e.detail.dir;
+  if (!ops.value[k]) return;
+  e.preventDefault();
+  void focusOpening(k);
+}
+
 function addOpening(type: OpeningType) {
-  const wallIndex = sel.value?.kind === 'wall' ? sel.value.index : 0;
-  const op = newOpening(draft.id, type, wallIndex);
+  const op = newOpening(draft.id, type, newOpeningWall.value);
   ops.value.push(op);
   sel.value = { kind: 'opening', id: op.id };
 }
@@ -576,7 +693,8 @@ function moveFurniture(id: string, x: number, y: number) {
 }
 
 function removeFurniture(id: string) {
-  draft.furniture = (draft.furniture ?? []).filter((f) => f.id !== id);
+  const f = draft.furniture?.find((x) => x.id === id);
+  removing(`Removed ${f?.name || 'it'}`, () => (draft.furniture = (draft.furniture ?? []).filter((x) => x.id !== id)));
   if (isActive('furniture', id)) sel.value = null;
 }
 
@@ -769,7 +887,15 @@ const edits = useEditHistory(
     if (!selectionExists()) sel.value = null;
   },
 );
-watch(() => [draft, ops.value, patches.value], edits.changed, { deep: true });
+watch(
+  () => [draft, ops.value, patches.value],
+  () => {
+    edits.changed();
+    // Undo takes back the last change: once that is something else, stop offering it.
+    if (removed.value && removed.value.state !== stateNow()) removed.value = null;
+  },
+  { deep: true },
+);
 
 /** A drag is one step: nothing is recorded while the mouse or a finger is down. */
 const pressDown = () => edits.hold(true);
@@ -781,6 +907,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => {
   edits.dispose();
+  clearTimeout(removedTimer);
   removeEventListener('pointerdown', pressDown, { capture: true });
   removeEventListener('pointerup', pressUp, { capture: true });
   removeEventListener('pointercancel', pressUp, { capture: true });
@@ -846,10 +973,9 @@ function removeSelected(): boolean {
   else if (s.kind === 'pin') removePin(s.id);
   else if (s.kind === 'stair') removeStair(s.id);
   else if (s.kind === 'fixed') removeFixed(s.id);
-  else if (s.kind === 'opening') ops.value = ops.value.filter((o) => o.id !== s.id);
-  else if (s.kind === 'diagonal') draft.diagonals.splice(s.index, 1);
+  else if (s.kind === 'opening') removeOpening(s.id);
+  else if (s.kind === 'diagonal') removeDiagonal(s.index);
   else return false;
-  if (s.kind === 'opening' || s.kind === 'diagonal') sel.value = null;
   return true;
 }
 
@@ -935,7 +1061,7 @@ useKeydown((e) => {
 <template>
   <div class="sheet editor" :style="accent ? { '--plan-accent': accent } : undefined">
     <header class="topbar">
-      <button class="btn ghost" @click="requestClose">Cancel</button>
+      <button class="btn ghost cancel-btn" aria-label="Cancel" @click="requestClose"><span class="cancel-word">Cancel</span></button>
       <input v-model="draft.name" class="title-input" aria-label="Room name" />
       <span class="mode-chip" :title="`Editing: ${modeTitle[mode]}`">{{ modeTitle[mode] }}</span>
       <button class="btn ghost" aria-label="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)" :disabled="!edits.canUndo.value" @click="edits.undo()">↶</button>
@@ -995,15 +1121,18 @@ useKeydown((e) => {
           <div class="row-actions">
             <NumField v-model="draft.height_mm!" :kind="unit" :label="`Wall height (${unit})`" />
             <NumField
-              :model-value="draft.floorLevel_mm ?? 0"
+              :model-value="draft.floorLevel_mm"
               :kind="unit"
               :label="`Floor level (${unit})`"
               placeholder="0"
+              negative
+              clearable
               @update:model-value="(v: number) => (draft.floorLevel_mm = v || undefined)"
+              @clear="draft.floorLevel_mm = undefined"
             />
           </div>
           <p class="hint">
-            Floor level is relative to this floor, e.g. −0.20 m for a room 20 cm lower (type a minus sign).
+            Floor level is relative to this floor, e.g. −0.20 m for a room 20 cm lower.
           </p>
           <label class="check">
             <input type="checkbox" :checked="perWallHeights" @change="togglePerWallHeights(($event.target as HTMLInputElement).checked)" />
@@ -1018,7 +1147,7 @@ useKeydown((e) => {
             <span>Wall types (exterior, load-bearing, new, to demolish)</span>
           </label>
           <p v-if="sloped" class="hint">
-            Under Walls, give each wall under the roof its own height (the low wall where the slope starts) and the
+            Under Walls, select each wall under the roof and give it its own height (the low wall where the slope starts) and the
             roof pitch in degrees. The ceiling rises from there up to the wall height above, which is then the flat
             ceiling or higher than the ridge.
             <strong v-if="headroomNote"><br />{{ headroomNote }}.</strong>
@@ -1053,116 +1182,122 @@ useKeydown((e) => {
         </details>
 
         <details class="card" :open="open.walls" @toggle="onToggle('walls', $event)">
-          <summary><h2>Walls</h2><small>{{ n }} walls</small></summary>
-          <p class="hint">
-            Measure the inside faces, going clockwise from corner C1. Corners you leave alone are a 90° guess that
-            adjusts to fit. Type an angle to fix it; a corner that sticks into the room is 270°. Where one wall
-            changes type halfway (interior to exterior, another thickness), select it and split it: that adds a
+          <summary><h2>Walls</h2><small>{{ n }} walls</small><button class="help-btn" aria-label="Help: walls" :aria-expanded="help === 'walls'" @click.prevent="toggleHelp('walls')">?</button></summary>
+          <p class="hint">Measure the inside faces, clockwise from corner C1.</p>
+          <p v-if="help === 'walls'" class="hint">
+            Corners you leave alone are a 90° guess that adjusts to fit. Type an angle to fix it, or empty it to go
+            back to the guess; a corner that sticks into the room is 270°. Select a wall for its thickness and more.
+            Where one wall changes type halfway (interior to exterior, another thickness), split it: that adds a
             straight 180° corner.
           </p>
-          <div
-            v-for="(w, i) in draft.walls"
-            :key="w.id"
-            class="wall-row"
-            :class="{ active: wallRowActive(i), heights: perWallHeights && !sloped, slopes: sloped }"
-            @focusin="sel = { kind: 'wall', index: i }"
-          >
-            <div class="wall-tag">
-              W{{ i + 1 }}
-              <small>C{{ i + 1 }}→C{{ ((i + 1) % n) + 1 }}</small>
-            </div>
-            <NumField
-              v-model="w.length_mm"
-              :kind="unit"
-              :label="`Length (${unit})`"
-              :data-len="i"
-              enterkeyhint="next"
-              @keydown.enter.prevent="nextLength(i)"
-            />
-            <NumField
-              v-model="w.angle_deg"
-              kind="deg"
-              :class="{ guessed: !isAngleMeasured(w) }"
-              :label="`Angle at C${((i + 1) % n) + 1}${isAngleMeasured(w) ? '' : ' (guess)'}`"
-              :data-angle="i"
-              clearable
-              title="Leave empty to go back to the 90° guess"
-              @focusin.stop="sel = { kind: 'corner', index: (i + 1) % n }"
-              @update:model-value="w.angle_measured = true"
-              @clear="resetAngle(w)"
-            />
-            <NumField v-model="w.thickness_mm" kind="cm" label="Wall (cm)" />
-            <NumField
-              v-if="perWallHeights && !sloped"
-              :model-value="w.height_mm ?? draft.height_mm ?? 0"
-              :kind="unit"
-              :class="{ guessed: w.height_mm === undefined }"
-              label="Height"
-              @update:model-value="(v: number) => setWallHeight(i, v)"
-            />
-            <button class="btn icon" :disabled="n <= 3" aria-label="Remove wall" @click="removeWall(i)">✕</button>
-            <div v-if="sloped" class="wall-extra">
-              <NumField
-                :model-value="w.height_mm ?? draft.height_mm ?? 0"
-                :kind="unit"
-                :class="{ guessed: w.height_mm === undefined }"
-                :label="`Wall height (${unit})`"
-                @update:model-value="(v: number) => setWallHeight(i, v)"
-              />
-              <NumField
-                :model-value="w.slope_deg ?? 0"
-                kind="deg"
-                :class="{ guessed: !w.slope_deg }"
-                label="Ceiling slope (°, 0 = none)"
-                placeholder="none"
-                @update:model-value="(v: number) => setWallSlope(i, v)"
-              />
-            </div>
-            <div v-if="wallTypes" class="wall-types">
-              <label class="field">
-                <span class="field-label">Kind</span>
-                <select :value="w.kind ?? 'interior'" @change="changeWallType(i, { kind: ($event.target as HTMLSelectElement).value as WallKind })">
-                  <option value="interior">Interior</option>
-                  <option value="exterior">Exterior</option>
-                </select>
-              </label>
-              <label class="field">
-                <span class="field-label">Status</span>
-                <select :value="w.status ?? 'existing'" @change="changeWallType(i, { status: ($event.target as HTMLSelectElement).value as WallStatus })">
-                  <option value="existing">Existing</option>
-                  <option value="new">New</option>
-                  <option value="demolish">To demolish</option>
-                </select>
-              </label>
-              <label class="check">
-                <input type="checkbox" :checked="!!w.loadBearing" @change="changeWallType(i, { loadBearing: ($event.target as HTMLInputElement).checked })" />
-                <span>Load-bearing</span>
-              </label>
-              <span v-if="sharedWalls[i]?.differs" class="also">
-                Shared with {{ sharedWalls[i]!.name }}:
-                <button class="btn small" @click="copyToNeighbour(i)">Also set on the wall of {{ sharedWalls[i]!.name }}</button>
-              </span>
-            </div>
-            <small v-if="rowNote(i)" class="residual">{{ rowNote(i) }}</small>
-            <div v-if="wallRowActive(i)" class="wall-actions">
-              <button class="btn small" :disabled="!(w.length_mm > 0)" @click="splitAt(i)">✂ Split W{{ i + 1 }}</button>
-              <button v-if="canRemoveCorner(draft, (i + 1) % n)" class="btn small" @click="joinAt(i + 1)">
-                Remove corner C{{ i + 2 }} (join W{{ i + 1 }} and W{{ i + 2 }})
+          <div data-fields @fieldsend="wallsEnd($event as CustomEvent<FieldsEnd>)">
+            <div
+              v-for="(w, i) in draft.walls"
+              :key="w.id"
+              class="wall-row"
+              :class="{ active: wallRowActive(i) }"
+              @focusin="wallRowActive(i) || (sel = { kind: 'wall', index: i })"
+            >
+              <button class="wall-tag" :aria-label="`Wall ${i + 1}`" :aria-expanded="wallRowActive(i)" @click="sel = { kind: 'wall', index: i }">
+                W{{ i + 1 }}
+                <small>C{{ i + 1 }}→C{{ ((i + 1) % n) + 1 }}</small>
               </button>
+              <NumField
+                v-model="w.length_mm"
+                :kind="unit"
+                :label="`Length (${unit})`"
+                :data-len="i"
+                data-seq="length"
+                @focusin.stop="sel = { kind: 'wall', index: i }"
+              />
+              <NumField
+                v-model="w.angle_deg"
+                kind="deg"
+                :class="{ guessed: !isAngleMeasured(w) }"
+                :label="`Angle at C${((i + 1) % n) + 1}${isAngleMeasured(w) ? '' : ' (guess)'}`"
+                :data-angle="i"
+                data-seq="angle"
+                clearable
+                title="Leave empty to go back to the 90° guess"
+                @focusin.stop="sel = { kind: 'corner', index: (i + 1) % n }"
+                @update:model-value="w.angle_measured = true"
+                @clear="resetAngle(w)"
+              />
+              <small v-if="rowNote(i)" class="residual">{{ rowNote(i) }}</small>
+              <small v-if="!wallRowActive(i)" class="wall-info">{{ wallInfo(w) }}</small>
+              <template v-else>
+                <div class="wall-extra">
+                  <NumField v-model="w.thickness_mm" kind="cm" label="Thickness (cm)" show-zero />
+                  <NumField
+                    v-if="perWallHeights || sloped"
+                    :model-value="w.height_mm ?? draft.height_mm ?? 0"
+                    :kind="unit"
+                    :class="{ guessed: w.height_mm === undefined }"
+                    :label="`Wall height (${unit})`"
+                    clearable
+                    title="Leave empty for the room's wall height"
+                    @update:model-value="(v: number) => setWallHeight(i, v)"
+                    @clear="setWallHeight(i, 0)"
+                  />
+                  <NumField
+                    v-if="sloped"
+                    :model-value="w.slope_deg"
+                    kind="deg"
+                    label="Ceiling slope °"
+                    placeholder="none"
+                    clearable
+                    @update:model-value="(v: number) => setWallSlope(i, v)"
+                    @clear="setWallSlope(i, 0)"
+                  />
+                </div>
+                <div v-if="wallTypes" class="wall-types">
+                  <label class="field">
+                    <span class="field-label">Kind</span>
+                    <select :value="w.kind ?? 'interior'" @change="changeWallType(i, { kind: ($event.target as HTMLSelectElement).value as WallKind })">
+                      <option value="interior">Interior</option>
+                      <option value="exterior">Exterior</option>
+                    </select>
+                  </label>
+                  <label class="field">
+                    <span class="field-label">Status</span>
+                    <select :value="w.status ?? 'existing'" @change="changeWallType(i, { status: ($event.target as HTMLSelectElement).value as WallStatus })">
+                      <option value="existing">Existing</option>
+                      <option value="new">New</option>
+                      <option value="demolish">To demolish</option>
+                    </select>
+                  </label>
+                  <label class="check">
+                    <input type="checkbox" :checked="!!w.loadBearing" @change="changeWallType(i, { loadBearing: ($event.target as HTMLInputElement).checked })" />
+                    <span>Load-bearing</span>
+                  </label>
+                  <span v-if="sharedWalls[i]?.differs" class="also">
+                    Shared with {{ sharedWalls[i]!.name }}:
+                    <button class="btn small" @click="copyToNeighbour(i)">Also set on the wall of {{ sharedWalls[i]!.name }}</button>
+                  </span>
+                </div>
+                <div class="wall-actions">
+                  <button class="btn small" :disabled="!(w.length_mm > 0)" @click="splitAt(i)">✂ Split W{{ i + 1 }}</button>
+                  <button v-if="canRemoveCorner(draft, (i + 1) % n)" class="btn small" @click="joinAt(i + 1)">
+                    Remove corner C{{ i + 2 }} (join W{{ i + 1 }} and W{{ i + 2 }})
+                  </button>
+                  <span class="spacer"></span>
+                  <button v-if="n > 3" class="btn small danger" :aria-label="`Remove wall ${i + 1}`" @click="removeWall(i)">
+                    <AppIcon name="trash" /> Remove
+                  </button>
+                </div>
+              </template>
             </div>
           </div>
           <div class="row-actions">
             <button class="btn" @click="addWall">+ Wall</button>
             <button v-if="n === 4" class="btn" @click="copyOpposite">Copy W1, W2 to W3, W4</button>
-            <button class="btn" @click="setAllThickness(draft.walls[0]?.thickness_mm ?? defaultThickness)">
-              Same thickness for all
-            </button>
+            <button class="btn" @click="setAllThickness(thicknessForAll)">All walls {{ formatInput(thicknessForAll, 'cm') || 0 }} cm thick</button>
           </div>
         </details>
 
         <details class="card" :open="open.diagonals" @toggle="onToggle('diagonals', $event)">
-          <summary><h2>Diagonals</h2><small>{{ draft.diagonals.length || 'none' }}</small></summary>
-          <p class="hint">
+          <summary><h2>Diagonals</h2><small>{{ draft.diagonals.length || 'none' }}</small><button class="help-btn" aria-label="Help: diagonals" :aria-expanded="help === 'diagonals'" @click.prevent="toggleHelp('diagonals')">?</button></summary>
+          <p v-if="help === 'diagonals'" class="hint">
             Optional. Measure from one corner to another across the room; this tells the app the real corner angles.
             They're drawn as dashed lines.
           </p>
@@ -1170,6 +1305,7 @@ useKeydown((e) => {
             v-for="(d, i) in draft.diagonals"
             :key="d.id"
             class="diag-row"
+            data-fields
             :class="{ active: isActive('diagonal', i) }"
             @focusin="sel = { kind: 'diagonal', index: i }"
           >
@@ -1186,7 +1322,7 @@ useKeydown((e) => {
               </select>
             </label>
             <NumField v-model="d.length_mm" :kind="unit" :label="`Length (${unit})`" :data-diag="i" />
-            <button class="btn icon" aria-label="Remove diagonal" @click="draft.diagonals.splice(i, 1), (sel = null)">
+            <button class="btn icon" aria-label="Remove diagonal" @click="removeDiagonal(i)">
               ✕
             </button>
             <small v-if="residualNote(solved.diagonalResiduals_mm[i])" class="residual">
@@ -1198,19 +1334,26 @@ useKeydown((e) => {
           </div>
         </details>
 
-        <details class="card" :open="open.openings" @toggle="onToggle('openings', $event)">
-          <summary><h2>Doors &amp; windows</h2><small>{{ ops.length || 'none' }}</small></summary>
-          <p class="hint">
+        <details class="card" data-card="openings" :open="open.openings" @toggle="onToggle('openings', $event)">
+          <summary><h2>Doors &amp; windows</h2><small>{{ ops.length || 'none' }}</small><button class="help-btn" aria-label="Help: doors and windows" :aria-expanded="help === 'openings'" @click.prevent="toggleHelp('openings')">?</button></summary>
+          <p v-if="help === 'openings'" class="hint">
             The distance runs from the corner you choose to the near edge of the hole in the wall (the outside of
             the frame). Width and height can be the outside of the frame or the clear opening inside it. Select a
-            wall first to add it there.
+            wall first to add it there. Frame, hinge, glass and order are under More.
           </p>
-          <div
+          <ItemRow
             v-for="(o, i) in ops"
+            :id="o.id"
             :key="o.id"
-            class="opening-row"
-            :class="{ bad: !fits(o), active: isActive('opening', o.id) }"
-            @focusin="sel = { kind: 'opening', id: o.id }"
+            v-model:more="more.opening"
+            :title="openingTitle(o)"
+            :detail="openingDetail(o)"
+            :problem="fits(o) ? '' : `Runs past the end of W${o.wallIndex + 1} (${formatLength(wallLen(o.wallIndex), unit)} ${unit})`"
+            :active="isActive('opening', o.id)"
+            :remove-label="`Remove the ${o.type}`"
+            @toggle="toggleItem('opening', o.id)"
+            @remove="removeOpening(o.id)"
+            @fieldsend="nextOpening($event as CustomEvent<FieldsEnd>, i)"
           >
             <label class="field">
               <span class="field-label">Type</span>
@@ -1239,114 +1382,124 @@ useKeydown((e) => {
             <NumField
               v-model="o.offset_mm"
               :kind="unit"
-              :label="`Distance from C${o.from === 'end' ? ((o.wallIndex + 1) % n) + 1 : o.wallIndex + 1}`"
+              :label="`Distance from ${fromCorner(o)}`"
               :data-op="o.id"
+              show-zero
             />
             <NumField v-model="o.width_mm" :kind="unit" label="Width" />
             <NumField v-model="o.height_mm" :kind="unit" label="Height" />
-            <NumField v-if="o.type === 'window'" v-model="o.sill_mm" :kind="unit" label="Sill" />
-            <template v-if="o.type !== 'opening'">
-              <NumField
-                :model-value="o.frame_mm ?? 0"
-                kind="mm"
-                label="Frame (mm)"
-                @update:model-value="(v: number) => (o.frame_mm = v > 0 ? v : undefined)"
-              />
-              <label class="field">
-                <span class="field-label">Size is</span>
-                <select
-                  :value="o.sizeWithFrame === false ? 'clear' : 'frame'"
-                  @change="o.sizeWithFrame = ($event.target as HTMLSelectElement).value === 'clear' ? false : undefined"
-                >
-                  <option value="frame">With frame</option>
-                  <option value="clear">Inside frame</option>
-                </select>
-              </label>
+            <NumField v-if="o.type === 'window'" v-model="o.sill_mm" :kind="unit" label="Sill" show-zero />
+            <template #more>
+              <template v-if="o.type !== 'opening'">
+                <NumField
+                  :model-value="o.frame_mm"
+                  kind="mm"
+                  label="Frame (mm)"
+                  placeholder="none"
+                  clearable
+                  @update:model-value="(v: number) => (o.frame_mm = v > 0 ? v : undefined)"
+                  @clear="o.frame_mm = undefined"
+                />
+                <label class="field">
+                  <span class="field-label">Size is</span>
+                  <select
+                    :value="o.sizeWithFrame === false ? 'clear' : 'frame'"
+                    @change="o.sizeWithFrame = ($event.target as HTMLSelectElement).value === 'clear' ? false : undefined"
+                  >
+                    <option value="frame">With frame</option>
+                    <option value="clear">Inside frame</option>
+                  </select>
+                </label>
+              </template>
+              <template v-if="o.type === 'door' && o.swing">
+                <label class="field">
+                  <span class="field-label">Door</span>
+                  <select
+                    :value="o.operation ?? 'hinged'"
+                    @change="o.operation = ($event.target as HTMLSelectElement).value === 'sliding' ? 'sliding' : undefined"
+                  >
+                    <option value="hinged">Hinged</option>
+                    <option value="sliding">Sliding</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span class="field-label">{{ o.operation === 'sliding' ? 'Slides open to' : 'Hinge' }}</span>
+                  <select v-model="o.swing.hinge">
+                    <option value="start">C{{ o.wallIndex + 1 }} side</option>
+                    <option value="end">C{{ ((o.wallIndex + 1) % n) + 1 }} side</option>
+                  </select>
+                </label>
+                <label v-if="o.operation !== 'sliding'" class="field">
+                  <span class="field-label">Opens</span>
+                  <select v-model="o.swing.side">
+                    <option value="in">Into room</option>
+                    <option value="out">Out of room</option>
+                  </select>
+                </label>
+                <label class="check opening-check">
+                  <input type="checkbox" :checked="!!o.glass" @change="o.glass = ($event.target as HTMLInputElement).checked || undefined" />
+                  Glass
+                </label>
+              </template>
+              <OrderButtons :index="i" :count="ops.length" @move="(d) => moveInList(ops, i, d)" />
             </template>
-            <template v-if="o.type === 'door' && o.swing">
-              <label class="field">
-                <span class="field-label">Door</span>
-                <select
-                  :value="o.operation ?? 'hinged'"
-                  @change="o.operation = ($event.target as HTMLSelectElement).value === 'sliding' ? 'sliding' : undefined"
-                >
-                  <option value="hinged">Hinged</option>
-                  <option value="sliding">Sliding</option>
-                </select>
-              </label>
-              <label class="field">
-                <span class="field-label">{{ o.operation === 'sliding' ? 'Slides open to' : 'Hinge' }}</span>
-                <select v-model="o.swing.hinge">
-                  <option value="start">C{{ o.wallIndex + 1 }} side</option>
-                  <option value="end">C{{ ((o.wallIndex + 1) % n) + 1 }} side</option>
-                </select>
-              </label>
-              <label v-if="o.operation !== 'sliding'" class="field">
-                <span class="field-label">Opens</span>
-                <select v-model="o.swing.side">
-                  <option value="in">Into room</option>
-                  <option value="out">Out of room</option>
-                </select>
-              </label>
-              <label class="check opening-check">
-                <input type="checkbox" :checked="!!o.glass" @change="o.glass = ($event.target as HTMLInputElement).checked || undefined" />
-                Glass
-              </label>
+            <template #actions>
+              <button class="btn" title="Duplicate (Ctrl+D)" @click="duplicateOpening(o)"><AppIcon name="copy" /> Duplicate</button>
             </template>
-            <button class="btn icon" aria-label="Duplicate" title="Duplicate (Ctrl+D)" @click="duplicateOpening(o)"><AppIcon name="copy" /></button>
-            <span class="order-buttons">
-              <button class="btn icon" aria-label="Move up the list" :disabled="i === 0" @click="moveInList(ops, i, -1)">↑</button>
-              <button class="btn icon" aria-label="Move down the list" :disabled="i === ops.length - 1" @click="moveInList(ops, i, 1)">↓</button>
-            </span>
-            <button class="btn icon" aria-label="Remove" title="Remove" @click="ops.splice(i, 1), (sel = null)"><AppIcon name="trash" /></button>
-            <small v-if="!fits(o)" class="residual bad-text">
-              Runs past the end of W{{ o.wallIndex + 1 }} ({{ formatLength(wallLen(o.wallIndex), unit) }} {{ unit }})
-            </small>
-          </div>
+          </ItemRow>
           <div class="row-actions">
             <button class="btn" @click="addOpening('door')">+ Door</button>
             <button class="btn" @click="addOpening('window')">+ Window</button>
             <button class="btn" @click="addOpening('opening')">+ Opening</button>
+            <small class="add-where">on W{{ newOpeningWall + 1 }}</small>
           </div>
         </details>
 
         <details class="card" :open="open.stairs" @toggle="onToggle('stairs', $event)">
-          <summary><h2>Stairs &amp; slopes</h2><small>{{ draft.stairs?.length || 'none' }}</small></summary>
-          <p class="hint">
+          <summary><h2>Stairs &amp; slopes</h2><small>{{ draft.stairs?.length || 'none' }}</small><button class="help-btn" aria-label="Help: stairs and slopes" :aria-expanded="help === 'stairs'" @click.prevent="toggleHelp('stairs')">?</button></summary>
+          <p v-if="help === 'stairs'" class="hint">
             The arrow points the way it goes, up or down. Drag it in the drawing; Turn changes its direction. Rise is
             the total height it climbs. Going down starts at this room's floor and leaves an opening in it. In 3D,
             stairs are just the steps unless you tick Solid.
           </p>
-          <div
+          <ItemRow
             v-for="s in draft.stairs ?? []"
+            :id="s.id"
             :key="s.id"
-            class="furniture-row"
-            :class="{ active: isActive('stair', s.id) }"
-            @focusin="sel = { kind: 'stair', id: s.id }"
+            v-model:more="more.stair"
+            :title="s.name || (s.kind === 'stairs' ? 'Stairs' : 'Slope')"
+            :detail="`${sizeText(s.length_mm, s.width_mm)}${s.down ? ' · down' : ''}`"
+            :active="isActive('stair', s.id)"
+            :remove-label="`Remove ${s.name || 'these stairs'}`"
+            @toggle="toggleItem('stair', s.id)"
+            @remove="removeStair(s.id)"
           >
             <label class="field name">
-              <span class="field-label">{{ s.kind === 'stairs' ? 'Stairs' : 'Slope' }}</span>
-              <input v-model="s.name" :data-stair-name="s.id" />
+              <span class="field-label">Name</span>
+              <input v-model="s.name" />
             </label>
             <NumField v-model="s.length_mm" :kind="unit" label="Length" />
             <NumField v-model="s.width_mm" :kind="unit" label="Width" />
             <NumField v-model="s.rise_mm" :kind="unit" label="Rise" />
-            <NumField v-if="s.kind === 'stairs'" v-model="s.steps" kind="deg" label="Steps" />
-            <NumField v-model="s.rotation_deg" kind="deg" label="Turn °" />
-            <button class="btn icon" aria-label="Turn 90°" @click="s.rotation_deg = normDeg(s.rotation_deg + 90)">⟳</button>
-            <button class="btn icon danger" aria-label="Remove" title="Remove" @click="removeStair(s.id)"><AppIcon name="trash" /></button>
-            <div class="row-extra">
-              <label class="check">
-                <input type="checkbox" :checked="!!s.down" @change="setStairFlag(s, 'down', $event)" />
-                Goes down
-              </label>
-              <label v-if="s.kind === 'stairs'" class="check">
+            <NumField v-if="s.kind === 'stairs'" v-model="s.steps" kind="num" label="Steps" :min="1" />
+            <label class="check">
+              <input type="checkbox" :checked="!!s.down" @change="setStairFlag(s, 'down', $event)" />
+              Goes down
+            </label>
+            <template #note>
+              <small class="residual">{{ s.kind === 'stairs' ? stepText(s) : slopeText(s) }}</small>
+            </template>
+            <template #more>
+              <NumField v-model="s.rotation_deg" kind="deg" label="Turn °" negative show-zero />
+              <label v-if="s.kind === 'stairs'" class="check wide">
                 <input type="checkbox" :checked="!!s.solid" @change="setStairFlag(s, 'solid', $event)" />
                 Solid (filled in below the steps)
               </label>
-            </div>
-            <small class="residual">{{ s.kind === 'stairs' ? stepText(s) : slopeText(s) }}</small>
-          </div>
+            </template>
+            <template #actions>
+              <button class="btn" @click="s.rotation_deg = normDeg(s.rotation_deg + 90)">⟳ Turn 90°</button>
+            </template>
+          </ItemRow>
           <div class="row-actions">
             <button class="btn" @click="addStair('stairs')">+ Stairs</button>
             <button class="btn" @click="addStair('ramp')">+ Slope</button>
@@ -1354,50 +1507,61 @@ useKeydown((e) => {
         </details>
 
         <details class="card" :open="open.fixed" @toggle="onToggle('fixed', $event)">
-          <summary><h2>Chimneys &amp; columns</h2><small>{{ draft.fixed?.length || 'none' }}</small></summary>
-          <p class="hint">
+          <summary><h2>Chimneys &amp; columns</h2><small>{{ draft.fixed?.length || 'none' }}</small><button class="help-btn" aria-label="Help: chimneys and columns" :aria-expanded="help === 'fixed'" @click.prevent="toggleHelp('fixed')">?</button></summary>
+          <p v-if="help === 'fixed'" class="hint">
             Solid parts of the building in the room: a chimney breast, a column, a duct, a block of masonry. X and Y
             are its centre from C1, along W1 and into the room. Drag it in the drawing. Height empty: up to the
             ceiling.
           </p>
-          <div
+          <ItemRow
             v-for="f in draft.fixed ?? []"
+            :id="f.id"
             :key="f.id"
-            class="furniture-row"
-            :class="{ active: isActive('fixed', f.id) }"
-            @focusin="sel = { kind: 'fixed', id: f.id }"
+            v-model:more="more.fixed"
+            :title="f.name || fixedName(f.kind)"
+            :detail="sizeText(f.width_mm, f.depth_mm)"
+            :active="isActive('fixed', f.id)"
+            :remove-label="`Remove ${f.name || fixedName(f.kind)}`"
+            @toggle="toggleItem('fixed', f.id)"
+            @remove="removeFixed(f.id)"
           >
-            <label class="field name">
-              <span class="field-label">Name</span>
-              <input v-model="f.name" :data-fixed-name="f.id" />
-            </label>
             <label class="field">
               <span class="field-label">Kind</span>
               <select v-model="f.kind">
                 <option v-for="k in FIXED_KINDS" :key="k.kind" :value="k.kind">{{ k.name }}</option>
               </select>
             </label>
-            <label class="field">
-              <span class="field-label">Shape</span>
-              <select v-model="f.shape">
-                <option value="rect">Rectangle</option>
-                <option value="round">Round</option>
-              </select>
-            </label>
             <NumField v-model="f.width_mm" :kind="unit" label="Width" />
             <NumField v-model="f.depth_mm" :kind="unit" label="Depth" />
-            <NumField v-model="f.x_mm" :kind="unit" label="X" />
-            <NumField v-model="f.y_mm" :kind="unit" label="Y" />
             <NumField
-              :model-value="f.height_mm ?? 0"
+              :model-value="f.height_mm"
               :kind="unit"
               label="Height"
+              placeholder="to ceiling"
+              clearable
               @update:model-value="(v: number) => (f.height_mm = v > 0 ? v : undefined)"
+              @clear="f.height_mm = undefined"
             />
-            <NumField v-model="f.rotation_deg" kind="deg" label="Turn °" />
-            <button class="btn icon" aria-label="Turn 90°" @click="f.rotation_deg = normDeg(f.rotation_deg + 90)">⟳</button>
-            <button class="btn icon danger" aria-label="Remove" title="Remove" @click="removeFixed(f.id)"><AppIcon name="trash" /></button>
-          </div>
+            <template #more>
+              <label class="field name">
+                <span class="field-label">Name</span>
+                <input v-model="f.name" />
+              </label>
+              <label class="field">
+                <span class="field-label">Shape</span>
+                <select v-model="f.shape">
+                  <option value="rect">Rectangle</option>
+                  <option value="round">Round</option>
+                </select>
+              </label>
+              <NumField v-model="f.x_mm" :kind="unit" label="X" negative show-zero />
+              <NumField v-model="f.y_mm" :kind="unit" label="Y" negative show-zero />
+              <NumField v-model="f.rotation_deg" kind="deg" label="Turn °" negative show-zero />
+            </template>
+            <template #actions>
+              <button class="btn" @click="f.rotation_deg = normDeg(f.rotation_deg + 90)">⟳ Turn 90°</button>
+            </template>
+          </ItemRow>
           <div class="row-actions">
             <select v-model="fixedKind" aria-label="Kind to add">
               <option v-for="k in FIXED_KINDS" :key="k.kind" :value="k.kind">{{ k.name }}</option>
@@ -1469,7 +1633,7 @@ useKeydown((e) => {
       <template v-else-if="mode === 'furniture'">
         <section>
           <h2>Furniture</h2>
-          <p class="hint">Add an item, then drag it in the drawing. Position is its centre, measured from C1 along W1.</p>
+          <p class="hint">Add an item, then drag it in the drawing.</p>
           <div class="row-actions">
             <label class="field">
               <span class="field-label">Item</span>
@@ -1482,37 +1646,22 @@ useKeydown((e) => {
             <button class="btn primary" @click="addFurniture">+ Add</button>
           </div>
           <p v-if="!draft.furniture?.length" class="hint">No furniture in this room yet.</p>
-          <div
+          <ItemRow
             v-for="(f, i) in draft.furniture ?? []"
+            :id="f.id"
             :key="f.id"
-            class="furniture-row"
-            :class="{ active: isActive('furniture', f.id) }"
-            @focusin="sel = { kind: 'furniture', id: f.id }"
+            v-model:more="more.furniture"
+            :title="f.name || 'No name'"
+            :detail="`${sizeText(f.width_mm, f.depth_mm)}${f.group ? ` · ${f.group}` : ''}`"
+            :color="f.color"
+            :active="isActive('furniture', f.id)"
+            :remove-label="`Remove ${f.name || 'this piece'}`"
+            @toggle="toggleItem('furniture', f.id)"
+            @remove="removeFurniture(f.id)"
           >
             <label class="field name">
               <span class="field-label">Name</span>
-              <input v-model="f.name" :data-furn="f.id" />
-            </label>
-            <label class="field">
-              <span class="field-label">Group</span>
-              <input
-                :value="f.group ?? ''"
-                list="fp-furniture-groups"
-                placeholder="none"
-                @change="setGroup(f, ($event.target as HTMLInputElement).value)"
-              />
-            </label>
-            <label class="field">
-              <span class="field-label">Colour</span>
-              <span class="color-field">
-                <input
-                  type="color"
-                  :value="f.color ?? '#ffffff'"
-                  :aria-label="`Colour of ${f.name}`"
-                  @input="f.color = ($event.target as HTMLInputElement).value"
-                />
-                <button v-if="f.color" class="btn icon small" aria-label="No colour" title="No colour" @click="delete f.color">✕</button>
-              </span>
+              <input v-model="f.name" />
             </label>
             <NumField v-model="f.width_mm" :kind="unit" label="Width" />
             <NumField v-model="f.depth_mm" :kind="unit" label="Depth" />
@@ -1520,42 +1669,62 @@ useKeydown((e) => {
               :model-value="furnitureHeight(f)"
               :kind="unit"
               label="Height"
+              clearable
+              title="Leave empty for the usual height"
               @update:model-value="(v: number) => (f.height_mm = v > 0 ? v : undefined)"
+              @clear="f.height_mm = undefined"
             />
-            <NumField
-              :model-value="f.elevation_mm ?? 0"
-              :kind="unit"
-              label="Above floor"
-              @update:model-value="(v: number) => (f.elevation_mm = v ? v : undefined)"
-            />
-            <NumField v-model="f.x_mm" :kind="unit" label="X" />
-            <NumField v-model="f.y_mm" :kind="unit" label="Y" />
-            <NumField v-model="f.rotation_deg" kind="deg" label="Turn °" />
-            <button class="btn icon" aria-label="Turn 90°" title="Turn 90° (R)" @click="f.rotation_deg = normDeg(f.rotation_deg + 90)">
-              ⟳
-            </button>
-            <button class="btn icon" aria-label="Duplicate" title="Duplicate (Ctrl+D)" @click="addFurnitureCopies([f])"><AppIcon name="copy" /></button>
-            <span class="order-buttons">
-              <button class="btn icon" aria-label="Move up the list" title="Up the list (drawn below)" :disabled="i === 0" @click="moveInList(draft.furniture!, i, -1)">↑</button>
-              <button
-                class="btn icon"
-                aria-label="Move down the list"
-                title="Down the list (drawn on top)"
-                :disabled="i === (draft.furniture?.length ?? 0) - 1"
-                @click="moveInList(draft.furniture!, i, 1)"
-              >
-                ↓
-              </button>
-            </span>
-            <button class="btn icon danger" aria-label="Remove" title="Remove" @click="removeFurniture(f.id)"><AppIcon name="trash" /></button>
-            <div v-if="f.group && isActive('furniture', f.id)" class="row-extra">
-              <small>Group {{ f.group }}: {{ groupCount(f.group) }} pieces, they move together</small>
-              <button class="btn small" @click="turnGroupOf(f)">⟳ Turn group</button>
-              <button class="btn small" @click="addFurnitureCopies(groupOf(draft.furniture ?? [], f))"><AppIcon name="copy" /> Duplicate group</button>
-              <button class="btn small" @click="copyGroup(f.group)">Copy group</button>
-              <button class="btn small" @click="ungroup(f.group)">Ungroup</button>
-            </div>
-          </div>
+            <template #more>
+              <label class="field">
+                <span class="field-label">Group</span>
+                <input
+                  :value="f.group ?? ''"
+                  list="fp-furniture-groups"
+                  placeholder="none"
+                  @change="setGroup(f, ($event.target as HTMLInputElement).value)"
+                />
+              </label>
+              <div class="field">
+                <span class="field-label">Colour</span>
+                <span class="color-field">
+                  <input
+                    type="color"
+                    :value="f.color ?? '#ffffff'"
+                    :aria-label="`Colour of ${f.name}`"
+                    @input="f.color = ($event.target as HTMLInputElement).value"
+                  />
+                  <button v-if="f.color" class="btn icon small" aria-label="No colour" title="No colour" @click="delete f.color">✕</button>
+                </span>
+              </div>
+              <NumField
+                :model-value="f.elevation_mm"
+                :kind="unit"
+                label="Above floor"
+                placeholder="0"
+                negative
+                clearable
+                @update:model-value="(v: number) => (f.elevation_mm = v || undefined)"
+                @clear="f.elevation_mm = undefined"
+              />
+              <NumField v-model="f.x_mm" :kind="unit" label="X" negative show-zero />
+              <NumField v-model="f.y_mm" :kind="unit" label="Y" negative show-zero />
+              <NumField v-model="f.rotation_deg" kind="deg" label="Turn °" negative show-zero />
+              <OrderButtons :index="i" :count="draft.furniture?.length ?? 0" @move="(d) => moveInList(draft.furniture!, i, d)" />
+            </template>
+            <template #group>
+              <div v-if="f.group" class="row-extra">
+                <small>Group {{ f.group }}: {{ groupCount(f.group) }} pieces, they move together</small>
+                <button class="btn small" @click="turnGroupOf(f)">⟳ Turn group</button>
+                <button class="btn small" @click="addFurnitureCopies(groupOf(draft.furniture ?? [], f))"><AppIcon name="copy" /> Duplicate group</button>
+                <button class="btn small" @click="copyGroup(f.group)">Copy group</button>
+                <button class="btn small" @click="ungroup(f.group)">Ungroup</button>
+              </div>
+            </template>
+            <template #actions>
+              <button class="btn" title="Turn 90° (R)" @click="f.rotation_deg = normDeg(f.rotation_deg + 90)">⟳ Turn 90°</button>
+              <button class="btn" title="Duplicate (Ctrl+D)" @click="addFurnitureCopies([f])"><AppIcon name="copy" /> Duplicate</button>
+            </template>
+          </ItemRow>
           <datalist id="fp-furniture-groups">
             <option v-for="g in groupList" :key="g" :value="g" />
           </datalist>
@@ -1575,6 +1744,10 @@ useKeydown((e) => {
         </section>
       </template>
       </div>
+    </div>
+    <div v-if="removed" class="undo-toast" role="status">
+      <span>{{ removed.text }}</span>
+      <button class="btn small" @click="undoRemove">Undo</button>
     </div>
   </div>
 </template>

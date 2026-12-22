@@ -34,7 +34,8 @@ export interface View {
 
 const MIN_S = 0.3;
 const MAX_S = 300;
-const TAP_PX = 6;
+/** Further than this is a drag, not a tap. A finger is less steady than a mouse. */
+const tapPx = (e: PointerEvent) => (e.pointerType === 'touch' ? 10 : 6);
 const clampS = (s: number) => Math.min(MAX_S, Math.max(MIN_S, s));
 
 export function usePanZoom(svg: Ref<SVGSVGElement | undefined>, opts: PanZoomOptions = {}) {
@@ -196,7 +197,7 @@ export function usePanZoom(svg: Ref<SVGSVGElement | undefined>, opts: PanZoomOpt
     }
     const dx = e.clientX - g.start.x;
     const dy = e.clientY - g.start.y;
-    if (!g.moved && Math.hypot(dx, dy) < TAP_PX) return;
+    if (!g.moved && Math.hypot(dx, dy) < tapPx(e)) return;
     g.moved = true;
     if (g.kind === 'pan') {
       manual.value = true;

@@ -8,6 +8,7 @@ import { onMounted, ref, toRaw } from 'vue';
 import { type Attachment, type Project, fileIdOf, fileUri, uid } from '../model/schema';
 import type { StorageAdapter, VersionSummary } from '../storage/types';
 import { RestAdapter } from '../storage/rest';
+import { askText } from '../composables/useAsk';
 import { deleteUnusedFiles, fileIdsOf } from '../storage/versions';
 
 const props = defineProps<{ project: Project; storage: StorageAdapter; readonly: boolean }>();
@@ -69,8 +70,8 @@ function remove(v: VersionSummary) {
 }
 
 /** A separate plan from this version, with its own copies of the photos and documents. */
-function saveAsPlan(v: VersionSummary) {
-  const planName = prompt('Name of the new plan', `${props.project.name} – ${v.name}`)?.trim();
+async function saveAsPlan(v: VersionSummary) {
+  const planName = await askText({ title: 'New plan from this version', label: 'Name', value: `${props.project.name} – ${v.name}`, ok: 'Create' });
   if (!planName) return;
   void run('Copying…', async () => {
     const doc = await props.storage.getVersion(props.project.id, v.id);

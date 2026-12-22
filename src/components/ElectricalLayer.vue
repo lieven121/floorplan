@@ -22,6 +22,8 @@ const props = withDefaults(
     linking?: Id | null;
     /** Circuit codes under the symbols (off on the floor view outside Electrical mode: the colour says enough). */
     labels?: boolean;
+    /** Half a finger-sized tap target in mm; 0 with a mouse. */
+    tapR?: number;
   }>(),
   {
     boards: () => [],
@@ -32,6 +34,7 @@ const props = withDefaults(
     accent: '#c2410c',
     linking: null,
     labels: true,
+    tapR: 0,
   },
 );
 
@@ -115,7 +118,8 @@ const items = computed(() => {
 </script>
 
 <template>
-  <g class="elec-layer" font-family="Helvetica, Arial, sans-serif">
+  <!-- symbols you can not edit here let a tap through to the room below -->
+  <g :pointer-events="editable ? undefined : 'none'" class="elec-layer" font-family="Helvetica, Arial, sans-serif">
     <g fill="none" stroke-linecap="round" pointer-events="none">
       <line
         v-for="l in links"
@@ -130,6 +134,20 @@ const items = computed(() => {
         :opacity="l.on ? 1 : 0.7"
       />
     </g>
+    <!-- room for a finger, below all symbols so it never covers another one -->
+    <template v-if="editable && tapR">
+      <circle
+        v-for="it in items"
+        :key="'h' + it.p.id"
+        :data-point="it.p.id"
+        :cx="it.p.x_mm"
+        :cy="it.p.y_mm"
+        :r="tapR"
+        fill="#000"
+        fill-opacity="0"
+        class="tap"
+      />
+    </template>
     <g v-for="b in boards" :key="b.id" :class="{ tap: editable }" :data-board="editable ? b.id : undefined">
       <rect
         :x="b.location!.x_mm - r * 1.6"

@@ -9,6 +9,7 @@ import { type Bounds, boundsOf, grabOffset, openingGeometry, placeOpeningAt, roo
 import { add, rotate, sub, type Vec } from '../geometry/vec';
 import { type Box, type Seg, clearances, snapBox } from '../geometry/snap';
 import { groupOf } from '../model/clipboard';
+import { hasFinePointer, tapRadius } from '../composables/useShortcuts';
 import { useDragKeys } from '../composables/useDragKeys';
 import { type PressHandler, usePanZoom, useStoredFlag } from '../composables/usePanZoom';
 import PlanContent from './PlanContent.vue';
@@ -234,6 +235,9 @@ function onEmptyTap() {
 
 const pz = usePanZoom(svg, { onPress, onEmptyTap, onReady: () => fitRoom(false) });
 
+const finger = tapRadius();
+const mouse = hasFinePointer();
+
 function fitRoom(animate = true) {
   const b = boundsOf([geom.value]);
   if (b && b.maxX - b.minX > 1) pz.fitBounds(b, { pad: 0.12, minSpan: 1500, animate });
@@ -330,6 +334,8 @@ const highlight = computed(() => {
 
 const hint = computed(() => {
   if (props.placing) return 'Tap where the note goes';
+  if (props.mode === 'layout' && !mouse) return 'Tap to edit · drag to move';
+  if (props.mode === 'furniture' && !mouse) return 'Drag to place';
   if (props.mode === 'layout') return 'Tap a wall, corner, door, stairs or chimney to edit it · drag doors, windows, stairs and chimneys to move them';
   if (props.mode === 'furniture')
     return 'Drag to place: lines up with walls and furniture · Ctrl: free · Shift: straight across or up/down · Alt: distances';
@@ -379,6 +385,7 @@ defineExpose({
         :headroom="headroom"
         :pin-radius="Math.max(110, 10 * pz.view.value.s)"
         :highlight="highlight"
+        :tap-r="finger * pz.view.value.s"
         :accent="accent"
       />
       <!-- furniture: where a dragged piece lines up, and its distances while Alt is held -->

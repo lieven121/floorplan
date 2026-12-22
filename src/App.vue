@@ -3,6 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { IndexedDbAdapter } from './storage/indexeddb';
 import { RestAdapter } from './storage/rest';
 import { auth, initAuth } from './auth/session';
+import { question } from './composables/useAsk';
+import AskDialog from './components/AskDialog.vue';
+import KeyBar from './components/KeyBar.vue';
 import ProjectList from './components/ProjectList.vue';
 import ProjectView from './components/ProjectView.vue';
 
@@ -44,4 +47,6 @@ const back = () => {
     @back="back"
   />
   <ProjectList v-else :local="local" :rest="rest" @open="open" />
+  <AskDialog v-if="question" :q="question" />
+  <KeyBar />
 </template>
