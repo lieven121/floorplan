@@ -2269,18 +2269,55 @@ table.qty.small {
   right: 0;
   z-index: 60;
   transform: translateY(-100%);
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -2px 8px rgb(0 0 0 / 0.12);
+}
+.key-row {
   display: flex;
   align-items: center;
   gap: 6px;
   height: 52px;
   padding: 4px 8px;
-  background: var(--surface);
-  border-top: 1px solid var(--border);
-  box-shadow: 0 -2px 8px rgb(0 0 0 / 0.12);
+}
+.meter-text {
+  flex: 1;
+  min-width: 0;
+  padding-left: 4px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+.meter-text.live {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--accent);
+}
+.meter-text.live small {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meter-live {
+  flex: none;
+  font-size: 2.1rem;
+  line-height: 1;
+}
+.meter-text.bad,
+.meter-state.lost {
+  color: var(--warn-text);
+}
+.meter-state {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+.meter-state.on {
+  color: var(--ok);
 }
 /* Forms end above the keyboard and the bar. */
 .keybar-open :is(.sheet, .backdrop:not(.ask-backdrop), .app-screen) {
-  padding-bottom: calc(var(--kb, 0px) + 52px);
+  padding-bottom: calc(var(--kb, 0px) + var(--bar, 52px));
 }
 /* Little height is left while typing: a small drawing, and no buttons on it. */
 .kb-open .editor-main .preview-canvas {

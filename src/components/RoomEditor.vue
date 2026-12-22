@@ -52,12 +52,14 @@ import type { StorageAdapter } from '../storage/types';
 import { deleteUnusedFiles } from '../storage/versions';
 import { ctrlOrCmd, hasFinePointer, isTyping, useKeydown } from '../composables/useShortcuts';
 import { askNumber } from '../composables/useAsk';
+import { meter } from '../composables/useMeter';
 import type { FieldsEnd } from '../composables/useNumberKeys';
 import { useEditHistory } from '../composables/useEditHistory';
 import { formatInput, formatLength } from '../units';
 import { canRemoveCorner, removeCorner, splitWall } from '../model/walls';
 import AttachmentsPanel from './AttachmentsPanel.vue';
 import AppIcon from './AppIcon.vue';
+import MeterDialog from './MeterDialog.vue';
 import NumField from './NumField.vue';
 import ItemRow from './ItemRow.vue';
 import OrderButtons from './OrderButtons.vue';
@@ -151,6 +153,8 @@ function toggleHelp(c: Card) {
 const sel = ref<Selection | null>(props.initialPin ? { kind: 'pin', id: props.initialPin } : null);
 const placing = ref(false);
 const showHelp = ref(false);
+const showMeter = ref(false);
+const meterLabel = computed(() => ({ off: 'Meter', connecting: 'Meter…', on: 'Meter ✓', lost: 'Meter ✕' })[meter.status]);
 const preview = ref<InstanceType<typeof RoomPreview>>();
 const perWallHeights = ref(draft.walls.some((w) => w.height_mm !== undefined));
 const wallTypes = ref(draft.walls.some(hasWallType));
@@ -987,6 +991,13 @@ useKeydown((e) => {
     }
     return;
   }
+  if (showMeter.value) {
+    if (e.key === 'Escape') {
+      showMeter.value = false;
+      e.preventDefault();
+    }
+    return;
+  }
   if (showHelp.value) {
     if (e.key === 'Escape' || e.key === '?') {
       showHelp.value = false;
@@ -1069,6 +1080,7 @@ useKeydown((e) => {
       <button class="btn ghost kbd-only" aria-label="Keyboard shortcuts (?)" title="Keyboard shortcuts (?)" @click="showHelp = true">⌨</button>
       <button class="btn primary" title="Save (Ctrl+S)" @click="save">Save</button>
     </header>
+    <MeterDialog v-if="showMeter" @close="showMeter = false" />
     <ShortcutsHelp v-if="showHelp" context="room" @close="showHelp = false" />
     <div v-if="askLeave" class="backdrop" @click.self="askLeave = false">
       <div class="dialog leave-dialog" role="alertdialog" aria-labelledby="leave-title">
@@ -1106,6 +1118,7 @@ useKeydown((e) => {
       </div>
       <div class="plan-strip">
         <p class="status" :class="{ ok: status.ok }">{{ copied || status.text }}</p>
+        <button class="btn small" title="Connect a Bluetooth laser meter" @click="showMeter = true">{{ meterLabel }}</button>
         <button class="btn small" title="Hide or resize the plan (P)" @click="setPlanSize(nextSize[planSize])">
           {{ sizeLabel[planSize] }}
         </button>
@@ -1207,6 +1220,7 @@ useKeydown((e) => {
                 :kind="unit"
                 :label="`Length (${unit})`"
                 :data-len="i"
+                :data-name="`W${i + 1}`"
                 data-seq="length"
                 @focusin.stop="sel = { kind: 'wall', index: i }"
               />

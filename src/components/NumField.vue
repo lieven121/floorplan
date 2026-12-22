@@ -5,8 +5,9 @@
  * decimal separator. Leaving it empty puts the old value back, unless empty
  * means something (`clearable`).
  */
-import { onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { type ActiveField, activeField, moveField } from '../composables/useNumberKeys';
+import { meter } from '../composables/useMeter';
 import { type FieldKind, flipSign, formatInput, parseField } from '../units';
 
 defineOptions({ inheritAttrs: false });
@@ -38,6 +39,11 @@ const text = ref(format(props.modelValue));
 const invalid = ref(false);
 let focused = false;
 
+const unit = computed(() => (props.kind === 'deg' || props.kind === 'num' ? null : props.kind));
+/** With a meter connected the keyboard only comes up when you ask for it. */
+const typing = ref(false);
+const quiet = computed(() => meter.status === 'on' && !!unit.value && !typing.value);
+
 watch(
   () => [props.modelValue, props.kind] as const,
   () => {
@@ -61,7 +67,31 @@ const field: ActiveField = {
   get negative() {
     return !!props.negative;
   },
+  get unit() {
+    return unit.value;
+  },
+  get name() {
+    return input.value?.dataset.name ?? props.label ?? 'this field';
+  },
   flipSign: () => read(flipSign(text.value)),
+  set(mm) {
+    if (mm < (props.min ?? -Infinity) || mm > (props.max ?? Infinity)) return false;
+    text.value = format(mm);
+    invalid.value = false;
+    emit('valid', true);
+    emit('update:modelValue', mm);
+    void nextTick(() => focused && input.value?.select());
+    return true;
+  },
+  type() {
+    const el = input.value;
+    if (!el) return;
+    // The keyboard looks at this when the field gets the focus, so not on the next tick.
+    el.inputMode = 'decimal';
+    el.blur();
+    typing.value = true;
+    el.focus();
+  },
 };
 
 function onFocus() {
@@ -72,6 +102,7 @@ function onFocus() {
 
 function onBlur() {
   focused = false;
+  typing.value = false;
   invalid.value = false;
   text.value = format(props.modelValue);
   if (activeField.value === field) activeField.value = null;
@@ -79,6 +110,15 @@ function onBlur() {
 onBeforeUnmount(() => {
   if (activeField.value === field) activeField.value = null;
 });
+
+/** A second tap on the same field: you want to type. */
+let wasFocused = false;
+function onDown() {
+  wasFocused = focused;
+}
+function onTap() {
+  if (wasFocused && quiet.value) field.type();
+}
 
 /** Enter goes to the next field, except in a dialog, where it confirms. */
 function onEnter(e: KeyboardEvent) {
@@ -96,13 +136,15 @@ function onEnter(e: KeyboardEvent) {
       enterkeyhint="next"
       v-bind="$attrs"
       type="text"
-      inputmode="decimal"
+      :inputmode="quiet ? 'none' : 'decimal'"
       autocomplete="off"
-      data-num
+      :data-num="unit ? 'length' : 'number'"
       :class="{ invalid }"
       :value="text"
       @input="read(($event.target as HTMLInputElement).value)"
       @focus="onFocus"
+      @pointerdown="onDown"
+      @click="onTap"
       @blur="onBlur"
       @keydown.enter="onEnter"
     />
