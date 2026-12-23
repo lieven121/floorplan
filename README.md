@@ -57,7 +57,7 @@ The house in 3D: walls with their door and window openings, sloped ceilings, sta
 - **Copy and paste** furniture, doors, windows and electrical points (Ctrl+C, Ctrl+V, Ctrl+D or the duplicate button), also into another room or floor, and put the lists in your own order.
 - **Undo and redo** in the room editor (Ctrl+Z, Ctrl+Y), back to when you opened the room; Escape while dragging puts a piece back. After removing something, a message offers to undo it.
 - **Made for one thumb:** on a phone the modes are at the bottom of the screen, buttons are finger-sized, and a bar above the keyboard goes to the next wall or field (with a ± key, which the iPhone's number keypad doesn't have).
-- **Bluetooth laser meter:** connect it from the room editor (**Meter**), tap a wall and press the button on the meter: the length is filled in and the next wall is selected. **Again** goes back to replace a wrong measurement. Works in Chrome and Edge on Android and on a computer, over https; not on an iPhone. Supported: Laserliner LaserRange-Master T4 Pro.
+- **Bluetooth laser meter:** connect it from the room editor (**Connect laser meter**, or **Meter** below the drawing) or the ⋯ menu, tap a wall and press the button on the meter: the length is filled in and the next wall is selected. **Again** goes back to replace a wrong measurement. Works in Chrome and Edge on Android and on a computer, over https; not on an iPhone. Supported: Laserliner LaserRange-Master T4 Pro.
 - **Export:** PDF to scale (1:50, 1:100, … on A4 or A3, with a scale bar to check with a ruler), PNG, JPG, SVG, and the whole project as one JSON file (with the photos) to import again later. Choose what each export shows.
 - **Keyboard shortcuts** on a desktop (press `?`), undo and redo.
 

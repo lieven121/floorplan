@@ -1203,6 +1203,9 @@ useKeydown((e) => {
             Where one wall changes type halfway (interior to exterior, another thickness), split it: that adds a
             straight 180° corner.
           </p>
+          <div v-if="meter.status !== 'on'" class="row-actions">
+            <button class="btn" @click="showMeter = true">Connect laser meter…</button>
+          </div>
           <div data-fields @fieldsend="wallsEnd($event as CustomEvent<FieldsEnd>)">
             <div
               v-for="(w, i) in draft.walls"

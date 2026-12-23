@@ -29,6 +29,7 @@ import FloorCanvas from './FloorCanvas.vue';
 import RoomEditor from './RoomEditor.vue';
 import ShortcutsHelp from './ShortcutsHelp.vue';
 import FloatingDock from './FloatingDock.vue';
+import MeterDialog from './MeterDialog.vue';
 import NumField from './NumField.vue';
 import ModeBar from './ModeBar.vue';
 import NotePopup from './NotePopup.vue';
@@ -63,6 +64,7 @@ import { checkInstallation } from '../electrical/arei';
 import { roomNameFn } from '../electrical/rooms';
 import { clipboard, copyToClipboard } from '../model/clipboard';
 import AppIcon from './AppIcon.vue';
+import { meter } from '../composables/useMeter';
 import type { EditorMode, WallTypePatch } from './editorTypes';
 import { MODES, type AppMode, modeInfo } from './modes';
 
@@ -82,6 +84,7 @@ const note = ref<{ roomId: string; pinId: string; at: { x: number; y: number } }
 const wrap = ref<HTMLElement>();
 const showExport = ref(false);
 const showHelp = ref(false);
+const showMeter = ref(false);
 const aligning = ref(false);
 /** The measuring tape is out (floor view). */
 const measuring = ref(false);
@@ -763,9 +766,9 @@ useKeydown((e) => {
     if (e.key === 'Escape') show3d.value = showQuantities.value = false;
     return;
   }
-  if (showHelp.value || showMenu.value || showOptions.value || showExport.value) {
+  if (showHelp.value || showMenu.value || showOptions.value || showExport.value || showMeter.value) {
     if (e.key === 'Escape' || (showHelp.value && e.key === '?')) {
-      showHelp.value = showMenu.value = showOptions.value = showExport.value = false;
+      showHelp.value = showMenu.value = showOptions.value = showExport.value = showMeter.value = false;
       e.preventDefault();
     }
     return;
@@ -1350,6 +1353,9 @@ function setHeight(e: Event) {
             <button class="btn" @click="(showOptions = false), (showQuantities = true)">📏 Quantities…</button>
             <button class="btn" @click="(showOptions = false), (showVersions = true)">🕘 Versions…</button>
             <button v-if="isOwner" class="btn" @click="(showOptions = false), (showShare = true)">👥 Share…</button>
+            <button v-if="!readonly" class="btn" @click="(showOptions = false), (showMeter = true)">
+              {{ meter.status === 'on' ? 'Laser meter ✓' : 'Connect laser meter…' }}
+            </button>
             <button v-if="!readonly" class="btn" @click="renameProject">Rename</button>
             <button class="btn kbd-only" @click="(showOptions = false), (showHelp = true)">⌨ Shortcuts</button>
           </div>
@@ -1458,6 +1464,7 @@ function setHeight(e: Event) {
 
     <Plan3D v-if="show3d" :project="project" :floor-id="floor.id" @close="show3d = false" />
 
+    <MeterDialog v-if="showMeter" @close="showMeter = false" />
     <ShortcutsHelp v-if="showHelp" context="floor" @close="showHelp = false" />
 
     <ExportDialog
