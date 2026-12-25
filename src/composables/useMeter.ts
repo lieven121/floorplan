@@ -4,7 +4,7 @@ import { DRIVERS } from '../meters/drivers';
 import type { MeterEvent } from '../meters/types';
 import { type ActiveField, activeField, moveField } from './useNumberKeys';
 
-const TRIES = 4;
+const TRIES = 6;
 const TRY_MS = 12_000;
 
 /** The laser meter: connected or not, and what it measured. */
@@ -19,6 +19,8 @@ export const meter = shallowReactive({
   notice: '',
   /** Why connecting failed. */
   error: '',
+  /** The browser's list of meters should be on screen. */
+  choosing: false,
 });
 
 const AUTO_KEY = 'floorplan.meter.autoNext';
@@ -46,8 +48,9 @@ let session = 0;
 /** Lets you choose a meter and connects to it. Call it from a click: the browser requires that. */
 export async function connectMeter() {
   const bt = bluetooth();
-  if (!bt) return;
+  if (!bt || meter.choosing) return;
   meter.error = '';
+  meter.choosing = true;
   let chosen: BluetoothDevice;
   try {
     chosen = await bt.requestDevice({
@@ -55,15 +58,30 @@ export async function connectMeter() {
       optionalServices: DRIVERS.flatMap((d) => d.services),
     });
   } catch (e) {
-    // Closing the browser's list is not an error.
-    if ((e as Error).name !== 'NotFoundError') meter.error = `Bluetooth did not start: ${(e as Error).message}`;
+    meter.error = notChosen(e as Error);
     return;
+  } finally {
+    meter.choosing = false;
   }
   disconnectMeter();
   device = chosen;
   chosen.removeEventListener('gattserverdisconnected', onDropped);
   chosen.addEventListener('gattserverdisconnected', onDropped);
   await open();
+}
+
+/**
+ * Always says something: the browser gives the same kind of error when you close
+ * the list as when it never opened, e.g. because Bluetooth is off or not allowed.
+ */
+function notChosen(e: Error): string {
+  if (/cancel/i.test(e.message)) {
+    return 'No meter chosen. Was it not in the list? Turn on Bluetooth on the meter (it looks like “LDM-…”) and try again.';
+  }
+  return (
+    `The browser did not open its list of meters (${e.message}) ` +
+    'Check that Bluetooth is on, and that the browser may find nearby devices (older Android: use the location) in the settings of the phone.'
+  );
 }
 
 /** Back to the same meter, e.g. after it switched itself off. */
@@ -94,6 +112,7 @@ async function open(tries = TRIES) {
   meter.name = d.name ?? 'Laser meter';
   meter.error = '';
   // The first try often fails, also when the meter is right next to you.
+  let reason = '';
   for (let i = 0; i < tries; i++) {
     const attempt = { over: false };
     try {
@@ -106,16 +125,17 @@ async function open(tries = TRIES) {
       );
       if (mine === session) meter.status = 'on';
       return;
-    } catch {
+    } catch (e) {
+      reason = (e as Error).message;
       attempt.over = true;
       if (mine !== session) return;
       d.gatt.disconnect();
-      await new Promise((r) => setTimeout(r, 400));
+      await new Promise((r) => setTimeout(r, Math.min(3000, 400 * 2 ** i)));
       if (mine !== session) return;
     }
   }
   meter.status = 'lost';
-  meter.error = 'No answer from the meter. Is it on, with Bluetooth on, and is its own app closed?';
+  meter.error = `The connection failed ${tries} times. Is the meter on, and is its own app closed? (${reason})`;
 }
 
 function inTime(work: Promise<void>): Promise<void> {

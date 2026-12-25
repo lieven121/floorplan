@@ -13,15 +13,15 @@ const why = window.isSecureContext
   : 'Bluetooth only works when the app is opened over https (or on localhost).';
 const models = DRIVERS.flatMap((d) => d.models);
 
-const state = computed(
-  () =>
-    ({
-      off: 'Not connected',
-      connecting: `Connecting to ${meter.name}…`,
-      on: `Connected to ${meter.name}`,
-      lost: `Lost ${meter.name}`,
-    })[meter.status],
-);
+const state = computed(() => {
+  if (meter.choosing) return 'Choose your meter in the browser’s list…';
+  return {
+    off: 'Not connected',
+    connecting: `Connecting to ${meter.name}…`,
+    on: `Connected to ${meter.name}`,
+    lost: `Lost ${meter.name}`,
+  }[meter.status];
+});
 
 // Connected: straight on to measuring.
 watch(
@@ -54,7 +54,7 @@ watch(
           <button v-if="meter.status !== 'off'" class="btn" @click="disconnectMeter">
             {{ meter.status === 'connecting' ? 'Stop' : 'Disconnect' }}
           </button>
-          <button v-if="meter.status === 'off'" class="btn primary" @click="connectMeter">Connect</button>
+          <button v-if="meter.status === 'off'" class="btn primary" :disabled="meter.choosing" @click="connectMeter">Connect</button>
           <button v-else-if="meter.status === 'lost'" class="btn primary" @click="reconnectMeter">Reconnect</button>
         </template>
       </div>
